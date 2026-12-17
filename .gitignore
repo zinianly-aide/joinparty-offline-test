@@ -1,0 +1,9 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+mock-state.json
+mock-state.tmp
+*.log
+*.zip
+.env
+.env.*

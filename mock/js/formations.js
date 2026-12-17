@@ -1,0 +1,396 @@
+/* formations */
+(function () {
+  'use strict';
+  const { hasDotGlyphs, layoutDotText } = SL;
+  const TAU = Math.PI * 2;
+  const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+  const frac = (v) => v - Math.floor(v);
+  /** 转速 0~100 转为弧度/秒 */
+  const omega = (speed) => (Math.max(0, speed) / 50) * 0.21;
+  // ---------- 3D 照片球 ----------
+  class SphereFormation {
+    constructor(view, count, sizeRatio, speed, initialAngle = 0) {
+      this.speed = speed;
+      this.kind = 'sphere';
+      this.angle = 0;
+      this.tilt = 0.32;
+      this.count = Math.max(20, Math.floor(count));
+      this.radius = (view.height * sizeRatio) / 2 / 1.25;
+      // 按球面积分配照片大小
+      this.cardSize = Math.sqrt((4 * Math.PI * this.radius * this.radius) / this.count) * 0.86;
+      this.cosT = Math.cos(this.tilt);
+      this.sinT = Math.sin(this.tilt);
+      this.angle = initialAngle;
+    }
+    get phase() {
+      return this.angle;
+    }
+    /** 抽奖时按 speedMul 加速 */
+    update(dt, speedMul) {
+      this.angle += omega(this.speed()) * speedMul * dt;
+    }
+    place(i, out) {
+      const y = 1 - (2 * (i + 0.5)) / this.count;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = i * GOLDEN_ANGLE + this.angle;
+      const nx = r * Math.cos(theta);
+      let nz = r * Math.sin(theta);
+      // 轻微前倾
+      const ny = y * this.cosT - nz * this.sinT;
+      nz = y * this.sinT + nz * this.cosT;
+      out.x = nx * this.radius;
+      out.y = ny * this.radius;
+      out.z = nz * this.radius;
+      out.nx = nx;
+      out.ny = ny;
+      out.nz = nz;
+      out.size = this.cardSize;
+      // 远处和背面变淡
+      out.a = nz < 0 ? 0.35 : Math.min(1, Math.max(0.7, 0.85 + nz * 0.15));
+      out.shape = 0;
+    }
+    hidden(i) {
+      const y = 1 - (2 * (i + 0.5)) / this.count;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const nz = y * this.sinT + r * Math.sin(i * GOLDEN_ANGLE + this.angle) * this.cosT;
+      return nz < -0.55;
+    }
+  }
+  // ---------- DNA 双螺旋 ----------
+  class HelixFormation {
+    constructor(view, count, speed) {
+      this.view = view;
+      this.speed = speed;
+      this.kind = 'helix';
+      this.angle = 0;
+      this.flow = 0;
+      this.count = Math.max(20, Math.floor(count));
+      const { width, height } = view;
+      this.length = Math.min(width * 0.9, height * 5.2);
+      this.helixRadius = height * 0.26;
+      // 螺距为直径的 2.6 倍
+      this.turns = Math.max(1.3, this.length / (this.helixRadius * 2 * 2.6));
+      const turnLength = Math.hypot(TAU * this.helixRadius, this.length / this.turns);
+      const pathLength = this.turns * turnLength;
+      // 照片间隔
+      this.cardSize = Math.min(height * 0.15, Math.max(height * 0.07, pathLength / 58));
+      this.perStrand = Math.min(
+        Math.floor(this.count / 2),
+        Math.max(12, Math.floor(pathLength / (this.cardSize * 1.22))),
+      );
+      this.nebulaRadius = Math.max(width, height) * 0.55;
+    }
+    /** 抽奖时加速 */
+    update(dt, speedMul) {
+      const w = omega(this.speed()) * speedMul;
+      this.angle += w * 1.6 * dt;
+      this.flow += w * 0.05 * dt;
+    }
+    place(i, out) {
+      if (i >= this.perStrand * 2) {
+        // 多余照片作为背景星云
+        const n = i - this.perStrand * 2;
+        const y = 1 - 2 * frac(n * 0.618034 + 0.05);
+        const r = Math.sqrt(Math.max(0, 1 - y * y));
+        const theta = n * GOLDEN_ANGLE + this.angle * 0.06;
+        out.x = Math.cos(theta) * r * this.nebulaRadius;
+        out.y = y * this.view.height * 0.5;
+        out.z = -this.view.height * 0.9 + Math.sin(theta) * r * this.view.height * 0.4;
+        out.nx = 0;
+        out.ny = 0;
+        out.nz = 1;
+        out.size = this.cardSize * 0.55;
+        out.a = 0.3;
+        out.shape = 0;
+        return;
+      }
+      const strand = i % 2;
+      const k = Math.floor(i / 2);
+      const u = frac((k + 0.5) / this.perStrand + this.flow);
+      const edge = Math.min(u, 1 - u);
+      const angle = u * this.turns * TAU + strand * Math.PI + this.angle;
+      out.x = (u - 0.5) * this.length;
+      out.y = this.helixRadius * Math.cos(angle);
+      out.z = this.helixRadius * Math.sin(angle);
+      out.nx = 0;
+      out.ny = Math.cos(angle);
+      out.nz = Math.sin(angle);
+      out.size = this.cardSize;
+      // 两端渐隐，背面变淡
+      const depth = out.nz < 0 ? 0.35 : Math.min(1, Math.max(0.7, 0.85 + out.nz * 0.15));
+      out.a = Math.min(1, edge / 0.04) * depth;
+      out.shape = 0;
+    }
+    hidden(i) {
+      if (i >= this.perStrand * 2) return true;
+      const strand = i % 2;
+      const k = Math.floor(i / 2);
+      const u = frac((k + 0.5) / this.perStrand + this.flow);
+      return Math.sin(u * this.turns * TAU + strand * Math.PI + this.angle) < -0.6;
+    }
+  }
+  class TextFormation {
+    constructor(view, text) {
+      this.text = text;
+      this.kind = 'text';
+      this.time = 0;
+      this.roll = 0;
+      /** 扫光位置（世界坐标 x） */
+      this.sweepX = -Infinity;
+      this.count = text.count;
+      this.lift = view.height * 0.028;
+      // 方格排列
+      this.cardSize = Math.min(view.height * 0.24, text.spacing * 0.94);
+      let max = 0;
+      for (let n = 0; n < text.count; n++) max = Math.max(max, Math.abs(text.points[n * 2]));
+      this.halfWidth = max + this.cardSize;
+    }
+    /** 抽奖时扫光：经过的照片鼓起并换人 */
+    update(dt, _speedMul = 1, roll = 0) {
+      this.time += dt;
+      this.roll = roll;
+      if (roll > 0.05) {
+        const span = this.halfWidth * 2;
+        // 每遍约 1.1 秒
+        const p = (this.time / 1.1) % 1;
+        this.sweepX = -this.halfWidth + p * span;
+      } else {
+        this.sweepX = -Infinity;
+      }
+    }
+    place(i, out) {
+      const x = this.text.points[i * 2];
+      const y = this.text.points[i * 2 + 1];
+      // 缓慢摆动和呼吸
+      const sway = Math.sin(this.time * 0.5) * 0.06;
+      const wave = Math.sin(this.time * 1.4 + x * 0.004 + y * 0.002) * 0.02;
+      const cos = Math.cos(sway);
+      const sin = Math.sin(sway);
+      out.x = x * cos;
+      out.z = -x * sin + wave * this.cardSize * 4;
+      if (this.roll > 0.05) {
+        const d = (x - this.sweepX) / (this.cardSize * 1.6);
+        out.z += this.roll * this.cardSize * 1.4 * Math.exp(-d * d);
+      }
+      out.y = y - this.lift;
+      out.nx = sin;
+      out.ny = 0;
+      out.nz = cos;
+      out.size = this.cardSize;
+      out.a = 1;
+      out.shape = 0;
+    }
+  }
+  /**
+   * 文字取点：画到离屏画布后按方格采样，字高固定 rows 行。
+   * 超宽屏时加大字间距。
+   */
+  const sampleTextPoints = (rawText, rows, maxCount, maxWidth, maxHeight) => {
+    const text = Array.from(String(rawText || '').trim())
+      .slice(0, 16)
+      .join('');
+    if (!text || rows <= 0) return null;
+    // 有点阵的字直接用点阵
+    if (hasDotGlyphs(text)) {
+      const dots = layoutDotText(text);
+      if (dots.points.length) {
+        // 照片间距为屏高 4%，最宽占屏宽 91%
+        const unit = Math.min(maxHeight * 0.1117, maxWidth / (dots.width + 1));
+        const out = new Float32Array(dots.points.length);
+        for (let n = 0; n < out.length; n++) out[n] = dots.points[n] * unit;
+        return { points: out, count: out.length / 2, spacing: unit };
+      }
+    }
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    const font = (size) =>
+      `900 ${size}px "Arial Black", "Microsoft YaHei", "PingFang SC", sans-serif`;
+    const chars = Array.from(text);
+    // 数字和字母横向收窄到 80%
+    const squeeze = (ch) => (/[\x21-\x7e]/.test(ch) ? 0.8 : 1);
+    const measure = (size) => {
+      ctx.font = font(size);
+      return chars.map((ch) => ctx.measureText(ch).width * squeeze(ch));
+    };
+    // 字间至少留一张照片的空隙
+    const MIN_GAP = 0.12;
+    const probe = 200;
+    const probeWidth = Math.max(
+      1,
+      measure(probe).reduce((a, b) => a + b, 0),
+    );
+    const fontSize = Math.floor(
+      Math.min(
+        (probe * maxWidth) / (probeWidth + probe * MIN_GAP * (chars.length - 1)),
+        maxHeight * 0.92,
+      ),
+    );
+    const widths = measure(fontSize);
+    const natural = widths.reduce((a, b) => a + b, 0);
+    // 超宽屏加大字间距
+    const extra =
+      chars.length > 1 ? Math.max(0, (maxWidth * 0.88 - natural) / (chars.length - 1)) : 0;
+    const letterGap = Math.max(fontSize * MIN_GAP, Math.min(extra, fontSize * 0.45));
+    const textWidth = natural + letterGap * (chars.length - 1);
+    const sampleScale = Math.min(1, 1100 / Math.max(textWidth, fontSize));
+    const pad = Math.ceil(fontSize * 0.06);
+    canvas.width = Math.max(1, Math.ceil((textWidth + pad * 2) * sampleScale));
+    canvas.height = Math.max(1, Math.ceil((fontSize * 1.1 + pad * 2) * sampleScale));
+    ctx.scale(sampleScale, sampleScale);
+    ctx.font = font(fontSize);
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    let cursor = pad;
+    chars.forEach((ch, n) => {
+      ctx.save();
+      ctx.translate(cursor, fontSize * 0.55 + pad);
+      ctx.scale(squeeze(ch), 1);
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+      cursor += widths[n] + letterGap;
+    });
+    const { width, height } = canvas;
+    const data = ctx.getImageData(0, 0, width, height).data;
+    // 积分图，用于计算格子覆盖率
+    const sum = new Float32Array((width + 1) * (height + 1));
+    let top = height;
+    let bottom = -1;
+    let left = width;
+    let right = -1;
+    for (let y = 0; y < height; y++) {
+      let rowSum = 0;
+      for (let x = 0; x < width; x++) {
+        const on = data[(y * width + x) * 4 + 3] > 110 ? 1 : 0;
+        rowSum += on;
+        sum[(y + 1) * (width + 1) + x + 1] = sum[y * (width + 1) + x + 1] + rowSum;
+        if (on) {
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
+          if (x < left) left = x;
+          if (x > right) right = x;
+        }
+      }
+    }
+    if (bottom < 0) return null;
+    const area = (x0, y0, x1, y1) => {
+      const a = Math.max(0, Math.min(width, Math.round(x0)));
+      const b = Math.max(0, Math.min(height, Math.round(y0)));
+      const c = Math.max(0, Math.min(width, Math.round(x1)));
+      const d = Math.max(0, Math.min(height, Math.round(y1)));
+      if (c <= a || d <= b) return 0;
+      const w1 = width + 1;
+      return (
+        (sum[d * w1 + c] - sum[b * w1 + c] - sum[d * w1 + a] + sum[b * w1 + a]) /
+        ((c - a) * (d - b))
+      );
+    };
+    const glyphH = bottom - top + 1;
+    const glyphW = right - left + 1;
+    // 按行列方格排列
+    const collect = (rows) => {
+      const step = glyphH / rows;
+      const cols = Math.ceil(glyphW / step);
+      const x0 = left + (glyphW - cols * step) / 2;
+      const list = [];
+      for (let r = 0; r < rows; r++) {
+        const y = top + r * step;
+        for (let c = 0; c < cols; c++) {
+          const x = x0 + c * step;
+          if (area(x, y, x + step, y + step) >= 0.42) list.push(x + step / 2, y + step / 2);
+        }
+      }
+      return { list, step };
+    };
+    let best = collect(Math.round(rows));
+    for (let r = Math.round(rows) - 1; r >= 3 && best.list.length / 2 > maxCount; r--) {
+      best = collect(r);
+    }
+    const points = best.list;
+    const used = points.length / 2;
+    if (!used) return null;
+    const toWorld = 1 / sampleScale;
+    const cx = left + glyphW / 2;
+    const cy = top + glyphH / 2;
+    const out = new Float32Array(used * 2);
+    for (let n = 0; n < used; n++) {
+      out[n * 2] = (points[n * 2] - cx) * toWorld;
+      out[n * 2 + 1] = (points[n * 2 + 1] - cy) * toWorld;
+    }
+    return { points: out, count: used, spacing: best.step * toWorld };
+  };
+  // ---------- 巨幕：圆柱墙，奇偶行反向转动 ----------
+  class GiantFormation {
+    constructor(view, rows, cardSizeDesign, maxCount, speed) {
+      this.speed = speed;
+      this.kind = 'giant';
+      this.angle = 0;
+      // 按 1080 高：半径 4800，焦距 2500
+      const unit = view.height / 1080;
+      this.radius = 4800 * unit * (view.focal / (2500 * unit));
+      this.cardSize = cardSizeDesign * unit;
+      this.rowSpacing = this.cardSize * 1.3;
+      this.cols = Math.max(24, Math.round((TAU * this.radius) / (this.cardSize * 1.3)));
+      this.rows = Math.max(2, Math.min(rows, Math.floor(maxCount / this.cols)));
+      this.count = this.rows * this.cols;
+    }
+    /** 抽奖时加速 */
+    update(dt, speedMul) {
+      this.angle += (Math.max(0, this.speed()) / 50) * 0.05 * speedMul * dt;
+    }
+    theta(i) {
+      const row = Math.floor(i / this.cols);
+      const col = i % this.cols;
+      return (col / this.cols) * TAU + (row % 2 === 0 ? this.angle : -this.angle);
+    }
+    place(i, out) {
+      const row = Math.floor(i / this.cols);
+      const theta = this.theta(i);
+      const cos = Math.cos(theta);
+      const sin = Math.sin(theta);
+      out.x = sin * this.radius;
+      out.y = (row - (this.rows - 1) / 2) * this.rowSpacing;
+      out.z = -cos * this.radius;
+      // 卡片正对镜头，正中稍淡
+      out.nx = 0;
+      out.ny = 0;
+      out.nz = 1;
+      out.size = this.cardSize;
+      out.a = cos > -0.1 ? Math.min(1, Math.max(0.4, 1.2 - cos * 0.5)) : 0;
+      out.shape = 1;
+    }
+    hidden(i) {
+      return Math.cos(this.theta(i)) < -0.2;
+    }
+  }
+  // ---------- 揭晓背景：远处慢转的球 ----------
+  class BackdropFormation {
+    constructor(view, count, speed) {
+      this.kind = 'backdrop';
+      // 球接近屏高，慢速旋转
+      this.sphere = new SphereFormation(view, count, 1.2, () => speed() * 0.5);
+      this.count = this.sphere.count;
+      this.depth = view.height * 0.15;
+    }
+    update(dt, speedMul) {
+      this.sphere.update(dt, speedMul);
+    }
+    place(i, out) {
+      this.sphere.place(i, out);
+      out.z -= this.depth;
+      out.a *= 0.9;
+    }
+    hidden(i) {
+      return this.sphere.hidden(i);
+    }
+  }
+
+  Object.assign(SL, {
+    SphereFormation,
+    HelixFormation,
+    TextFormation,
+    sampleTextPoints,
+    GiantFormation,
+    BackdropFormation,
+  });
+})();

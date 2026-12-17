@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>星耀抽奖</title>
+    <script>
+      // 样式和脚本地址加时间戳，每次打开都加载最新文件，不走缓存
+      window.SL_STAMP = Date.now();
+      document.write('<link rel="stylesheet" href="css/style.css?v=' + window.SL_STAMP + '" />');
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <script>
+      (function () {
+        // [路径, 是否加时间戳]：第三方库和头像数据不会变，照常缓存（头像约 5.6MB）
+        var scripts = [
+          // 第三方库
+          ['lib/pixi.min.js', false],
+          ['lib/pixi-filters.js', false],
+          // 基础工具
+          ['js/core.js', true],
+          // 默认配置
+          ['config.js', true],
+          // 头像数据
+          ['assets/avatars.js', false],
+          // 配置与数据
+          ['js/settings.js', true],
+          ['js/background-image.js', true],
+          ['js/demo-avatars.js', true],
+          ['js/people.js', true],
+          ['js/avatars.js', true],
+          ['js/sound.js', true],
+          // 照片墙引擎
+          ['js/dot-glyphs.js', true],
+          ['js/transitions.js', true],
+          ['js/formations.js', true],
+          ['js/background.js', true],
+          ['js/atlas.js', true],
+          ['js/stage-engine.js', true],
+          ['js/mock-adapter.js', true],
+          ['js/show.js', true],
+          // 界面
+          ['js/ui/flip-digit.js', true],
+          ['js/ui/flip-board.js', true],
+          ['js/ui/title-banner.js', true],
+          ['js/ui/winner-card.js', true],
+          ['js/ui/reveal-board.js', true],
+          ['js/ui/boot-loader.js', true],
+          ['js/ui/settings-panel.js', true],
+          ['js/app.js', true],
+        ];
+        // document.write 插入的脚本按顺序同步执行，和原来逐个写 <script> 一样
+        for (var n = 0; n < scripts.length; n++) {
+          var src = scripts[n][0] + (scripts[n][1] ? '?v=' + window.SL_STAMP : '');
+          document.write('<script src="' + src + '"><\/script>');
+        }
+      })();
+    </script>
+  </body>
+</html>
