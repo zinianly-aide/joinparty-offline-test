@@ -38,6 +38,10 @@
       this.deck = [];
       this.lastKey = '';
       this.cellsByImage = new Map();
+      /** 不再上墙的人（已中奖），key 集合 */
+      this.excluded = new Set();
+      /** 每个头像当前在画面上用了几次（同一画面尽量不重复） */
+      this.imageUse = new Map();
       this.loading = 0;
       /** 待加载头像数 */
       this.loadTotal = 0;
@@ -88,6 +92,7 @@
       this.generation++;
       this.loadStartedAt = performance.now();
       this.resident.clear();
+      this.imageUse.clear();
       this.cellPerson.fill(null);
       this.ready.fill(0);
       this.deck = [];
@@ -115,22 +120,78 @@
     get overflow() {
       return this.people.length > this.capacity;
     }
+    /** 已中奖的人不再上墙（allowRepeat 时传空集合） */
+    setExcluded(keys) {
+      this.excluded = new Set(keys);
+      this.deck = [];
+    }
     /**
      * 分配一张照片：每个头像轮流发一次，发完重新洗牌。
-     * 优先使用未显示的格子。
+     * 画面上还没出现的头像优先；所有头像都已在画面上（人数不够填满）时才重复，
+     * 而且按轮次均匀重复。
      */
-    randomCell() {
+    /**
+     * preferUnused：要马上显示的照片传 true，优先发画面上没有的头像；
+     * 看不见的照片（背面、屏外）传 false，按牌堆顺序均匀发，等它转到正面时再检查。
+     */
+    randomCell(preferUnused = false) {
       const used = Math.min(this.capacity, this.people.length);
       if (!used) return -1;
       for (let attempt = 0; attempt < 2; attempt++) {
-        while (this.deck.length) {
-          const key = this.deck.pop();
+        if (!this.deck.length) this.refillDeck();
+        // 牌堆里从后往前找：画面上没有的头像优先，都有时取出现次数最少的
+        let best = this.deck.length - 1;
+        let bestUse = 0;
+        const limit = preferUnused ? Math.max(0, this.deck.length - 64) : this.deck.length;
+        if (preferUnused) bestUse = Infinity;
+        for (let n = this.deck.length - 1; n >= limit; n--) {
+          const use = this.imageUse.get(this.deck[n]) || 0;
+          if (use < bestUse) {
+            best = n;
+            bestUse = use;
+            if (use === 0) break;
+          }
+        }
+        // 这一轮剩下的都在画面上，但还有别的头像没上屏：开新一轮再找
+        if (
+          preferUnused &&
+          bestUse > 0 &&
+          attempt === 0 &&
+          this.imageUse.size < this.cellsByImage.size
+        ) {
+          this.refillDeck();
+          continue;
+        }
+        while (best >= 0) {
+          const [key] = this.deck.splice(best, 1);
           const c = this.pickCellFor(key);
           if (c >= 0) return c;
+          best = this.deck.length - 1;
         }
         this.refillDeck();
       }
       return -1;
+    }
+    /**
+     * 画面上看得见的头像计数（同一画面尽量不重复）。
+     * 翻面途中的新头像也先占位，避免两张同时翻成同一人。
+     */
+    /** 这一格的头像在画面上已经出现了，而且还有没上屏的头像 */
+    shownElsewhere(cell) {
+      const person = cell >= 0 ? this.cellPerson[cell] : null;
+      if (!person) return false;
+      return (
+        (this.imageUse.get(imageKey(person)) || 0) > 0 &&
+        this.imageUse.size < this.cellsByImage.size
+      );
+    }
+    reserve(cell, delta) {
+      const person = cell >= 0 ? this.cellPerson[cell] : null;
+      if (!person) return;
+      const key = imageKey(person);
+      const n = (this.imageUse.get(key) || 0) + delta;
+      if (n > 0) this.imageUse.set(key, n);
+      else this.imageUse.delete(key);
     }
     pickCellFor(key) {
       const cells = this.cellsByImage.get(key);
@@ -155,11 +216,19 @@
       const used = Math.min(this.capacity, this.people.length);
       for (let c = 0; c < used; c++) {
         const person = this.cellPerson[c];
-        if (!person || !this.ready[c]) continue;
+        if (!person || !this.ready[c] || this.excluded.has(person.key)) continue;
         const key = imageKey(person);
         const list = this.cellsByImage.get(key);
         if (list) list.push(c);
         else this.cellsByImage.set(key, [c]);
+      }
+      // 人全部中完时照常显示所有人，画面不空
+      if (!this.cellsByImage.size && this.excluded.size) {
+        const saved = this.excluded;
+        this.excluded = new Set();
+        this.refillDeck();
+        this.excluded = saved;
+        return;
       }
       const deck = [...this.cellsByImage.keys()];
       for (let n = deck.length - 1; n > 0; n--) {
@@ -207,7 +276,7 @@
       for (let i = 0; i < total; i++) {
         const person = this.queue[this.queueIndex];
         this.queueIndex = (this.queueIndex + 1) % total;
-        if (!this.resident.has(person.key)) return person;
+        if (!this.resident.has(person.key) && !this.excluded.has(person.key)) return person;
       }
       return null;
     }

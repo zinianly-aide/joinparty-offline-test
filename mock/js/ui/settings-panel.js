@@ -15,6 +15,10 @@
     backgroundStatus,
     setBackgroundFile,
     clearBackgroundFile,
+    soundStatus,
+    setSoundFile,
+    clearSoundFile,
+    previewSound,
   } = SL;
 
   /*
@@ -91,16 +95,48 @@
             <option value="sequential">逐人翻牌</option>
           </select>
         </label>
-        <label class="check"><input data-model="sound" type="checkbox" />翻牌音效</label>
+        <label>中奖弹窗排法
+          <select data-model="revealRows">
+            <option value="auto">自动（超宽屏排成一排）</option>
+            <option value="one">全部一排</option>
+            <option value="two">分两排</option>
+          </select>
+        </label>
+        <label><span data-text="revealCardScale"></span><input data-model="revealCardScale" data-number type="range" min="0.5" max="1" step="0.05" /></label>
+      </details>
+
+      <details>
+        <summary>音效</summary>
+        <label class="check"><input data-model="sound" type="checkbox" />音效总开关</label>
+        <label><span data-text="soundVolume"></span><input data-model="soundVolume" data-number type="range" min="0" max="1" step="0.05" /></label>
+        ${['roll', 'flip', 'win']
+          .map(
+            (kind) => `
+        <div class="edge">
+          <div class="edge-title">${{ roll: '抽奖滚动（循环播放）', flip: '翻牌揭晓（每翻一下）', win: '中奖（揭晓完成）' }[kind]}</div>
+          <label class="check"><input data-model="${kind}SoundOn" type="checkbox" />开启</label>
+          <label><span data-text="${kind}SoundVolume"></span><input data-model="${kind}SoundVolume" data-number type="range" min="0" max="1" step="0.05" /></label>
+          <p class="tip" data-text="${kind}SoundStatus"></p>
+          <div class="buttons">
+            <label class="file-btn">上传音频<input type="file" accept="audio/*" data-file="sound" data-arg="${kind}" /></label>
+            <button data-action="previewSound" data-arg="${kind}">试听</button>
+            <button data-action="clearSound" data-arg="${kind}">恢复内置</button>
+          </div>
+        </div>`,
+          )
+          .join('')}
+        <p class="tip">上传的音频只存在这台电脑的浏览器里。支持 MP3 / WAV / OGG / M4A。</p>
       </details>
 
       <details open>
         <summary>各环节时长（秒，不含过渡）</summary>
         <label>文字<input data-model="textSeconds" data-number type="number" min="0.5" step="0.5" /></label>
-        <label>待机时每张照片平均几秒翻一次<input data-model="textFlipGap" data-number type="number" min="0.6" max="10" step="0.1" /></label>
+
         <label>3D 球<input data-model="sphereSeconds" data-number type="number" min="0.5" step="0.5" /></label>
         <label>DNA（分裂后）<input data-model="helixSeconds" data-number type="number" min="0.5" step="0.5" /></label>
         <label>巨幕<input data-model="giantSeconds" data-number type="number" min="0.5" step="0.5" /></label>
+        <label>文字待机：每张照片平均几秒换一次头像<input data-model="textFlipGap" data-number type="number" min="0.6" max="10" step="0.1" /></label>
+        <label>文字抽奖中：每张照片平均几秒换一次头像<input data-model="rollFlipGap" data-number type="number" min="0.3" max="3" step="0.05" /></label>
         <label>图案顺序<select data-model="shapeOrder">
             <option value="random">随机（每种轮一遍再洗牌）</option>
             <option value="fixed">固定（文字→球→DNA→巨幕→球）</option>
@@ -111,9 +147,15 @@
       <details>
         <summary>图案参数</summary>
         <label><span data-text="textRows"></span><input data-model="textRows" data-number type="range" min="5" max="20" step="1" /></label>
+        <label><span data-text="textWidth"></span><input data-model="textWidth" data-number type="range" min="0.3" max="1" step="0.02" /></label>
+        <label><span data-text="textHeight"></span><input data-model="textHeight" data-number type="range" min="0" max="0.9" step="0.02" /></label>
+        <label><span data-text="motionSpeed"></span><input data-model="motionSpeed" data-number type="range" min="0" max="3" step="0.1" /></label>
+        <label><span data-text="stageScale"></span><input data-model="stageScale" data-number type="range" min="0.6" max="1.4" step="0.02" /></label>
+        <label><span data-text="stageOffsetY"></span><input data-model="stageOffsetY" data-number type="range" min="-0.3" max="0.3" step="0.01" /></label>
         <label><span data-text="sphereSize"></span><input data-model="sphereSize" data-number type="range" min="0.4" max="1.3" step="0.05" /></label>
         <label><span data-text="sphereCount"></span><input data-model="sphereCount" data-number type="range" min="60" max="1500" step="50" /></label>
         <label><span data-text="sphereSpeed"></span><input data-model="sphereSpeed" data-number type="range" min="0" max="150" /></label>
+        <label class="check"><input data-model="sphereRing" type="checkbox" />超宽屏时球外加一圈照片环（填满两侧）</label>
         <label><span data-text="helixSpeedRatio"></span><input data-model="helixSpeedRatio" data-number type="range" min="0.1" max="1.5" step="0.05" /></label>
         <label><span data-text="giantRows"></span><input data-model="giantRows" data-number type="range" min="4" max="20" /></label>
         <label><span data-text="giantCardSize"></span><input data-model="giantCardSize" data-number type="range" min="80" max="260" step="5" /></label>
@@ -150,7 +192,8 @@
             <option value="fill">铺满窗口（正式演出）</option>
             <option value="16:9">16:9</option>
             <option value="32:9">32:9</option>
-            <option value="4:1">4:1（酒店 LED）</option>
+            <option value="4:1">4:1</option>
+            <option value="16:3">16:3（酒店 24×4.5 米屏）</option>
             <option value="custom">自定义</option>
           </select>
         </label>
@@ -261,6 +304,23 @@
       giantSpeed: () => `巨幕散射速度 ${s.giantSpeed}`,
       background: () => `当前背景：${backgroundStatus.value}`,
       backgroundDim: () => `背景图压暗 ${Math.round(s.backgroundDim * 100)}%`,
+      textWidth: () => `文字最大宽度 ${Math.round(s.textWidth * 100)}% 屏宽`,
+      textHeight: () =>
+        s.textHeight > 0
+          ? `文字最大高度 ${Math.round(s.textHeight * 100)}% 屏高`
+          : '文字最大高度：自动（拖到最左为自动）',
+      motionSpeed: () => `照片律动速度 ${Math.round(s.motionSpeed * 100)}%`,
+      stageScale: () => `图案整体大小 ${Math.round(s.stageScale * 100)}%`,
+      stageOffsetY: () =>
+        `图案上下位置 ${s.stageOffsetY > 0 ? '下移' : s.stageOffsetY < 0 ? '上移' : ''} ${Math.round(Math.abs(s.stageOffsetY) * 100)}%`,
+      revealCardScale: () => `中奖卡片大小 ${Math.round(s.revealCardScale * 100)}%`,
+      soundVolume: () => `总音量 ${Math.round(s.soundVolume * 100)}%`,
+      rollSoundVolume: () => `音量 ${Math.round(s.rollSoundVolume * 100)}%`,
+      flipSoundVolume: () => `音量 ${Math.round(s.flipSoundVolume * 100)}%`,
+      winSoundVolume: () => `音量 ${Math.round(s.winSoundVolume * 100)}%`,
+      rollSoundStatus: () => `当前：${soundStatus.value.roll}`,
+      flipSoundStatus: () => `当前：${soundStatus.value.flip}`,
+      winSoundStatus: () => `当前：${soundStatus.value.win}`,
     };
     const SHOWS = {
       fixedOrder: () => s.shapeOrder === 'fixed',
@@ -308,6 +368,11 @@
         refresh();
       },
       count: (arg) => (s.winnerCount = Number(arg)),
+      previewSound: (arg) => previewSound(arg),
+      clearSound: async (arg) => {
+        await clearSoundFile(arg);
+        refresh();
+      },
       fullscreen: () => {
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         else document.documentElement.requestFullscreen().catch(() => {});
@@ -331,12 +396,20 @@
         await setBackgroundFile(file);
         refresh();
       },
+      async sound(input) {
+        const file = input.files?.[0];
+        input.value = '';
+        if (!file) return;
+        await setSoundFile(input.dataset.arg, file);
+        refresh();
+      },
       photos(input) {
         const files = Array.from(input.files || []);
         if (files.length) on.photos(files);
       },
       async config(input) {
         const file = input.files?.[0];
+        input.value = '';
         if (!file) return;
         try {
           replaceSettings(mergeSettings(JSON.parse(await file.text())));
@@ -389,6 +462,7 @@
     };
     refresh();
     const stop = watch(s, refresh);
+    const stopSound = watch(soundStatus, refresh);
     // 全屏状态变了（按钮、F 键、Esc 退出）时更新按钮文字
     document.addEventListener('fullscreenchange', refresh);
 
@@ -397,6 +471,7 @@
       refresh,
       destroy() {
         stop();
+        stopSound();
         document.removeEventListener('fullscreenchange', refresh);
         el.remove();
       },

@@ -37,34 +37,72 @@ window.SL_CONFIG = {
   rollBoost: 3,
   /** 是否允许同一人重复中奖：true / false */
   allowRepeat: false,
-  /** 翻牌音效：true 开，false 关 */
+  /** 中奖弹窗的排法：'auto' 自动（超宽屏一排）、'one' 全部一排、'two' 分两排 */
+  revealRows: 'auto',
+  /** 中奖卡片大小（相对能放下的最大尺寸）：0.5 ~ 1 */
+  revealCardScale: 1,
+
+  // ---------------- 音效 ----------------
+  /** 音效总开关：true 开，false 全部静音 */
   sound: true,
+  /** 总音量：0 ~ 1 */
+  soundVolume: 0.8,
+  /*
+   * 三个环节的音效：抽奖滚动（rollSound，循环播放）、翻牌揭晓（flipSound，每翻一下响一次）、
+   * 中奖（winSound，揭晓完成时）。
+   * xxxSound 填音频文件路径，例如 'assets/roll.mp3'（放进 assets 文件夹，需要用网址打开页面）；
+   * 留空 '' 用内置音效。参数面板里上传的音频优先。
+   * xxxSoundOn：true 开、false 关；xxxSoundVolume：音量 0 ~ 1。
+   */
+  rollSoundOn: true,
+  rollSoundVolume: 0.5,
+  rollSound: '',
+  flipSoundOn: true,
+  flipSoundVolume: 0.8,
+  flipSound: '',
+  winSoundOn: true,
+  winSoundVolume: 0.8,
+  winSound: '',
 
   // ---------------- 各环节时长（秒，不含过渡） ----------------
   /** 文字图案停留时长 */
   textSeconds: 5,
-  /** 文字图案待机时，每张照片平均几秒翻一次换人（所有照片错开翻；抽奖中会自动更快）：0.6 ~ 10 */
+  /** 文字待机时，每张照片平均几秒翻一次换人（所有照片错开翻）：0.6 ~ 10 */
   textFlipGap: 1.2,
+  /** 文字抽奖中每张照片平均几秒翻一次换人：0.3 ~ 3 */
+  rollFlipGap: 0.45,
   /** 3D 球停留时长 */
   sphereSeconds: 5,
   /** DNA 螺旋停留时长 */
   helixSeconds: 5,
   /** 巨幕停留时长 */
   giantSeconds: 5,
-  /** 图案顺序：'fixed' 随机（每种轮一遍再洗牌），'fixed' 固定（文字→球→DNA→巨幕→球） */
+  /** 图案顺序：'random' 随机（每种轮一遍再洗牌），'fixed' 固定（文字→球→DNA→巨幕→球） */
   shapeOrder: 'random',
   /** 固定顺序时，是否每轮都出现文字：true / false */
   textEveryCycle: false,
 
   // ---------------- 图案参数 ----------------
-  /** 文字的行数（字高占几排照片）：5 ~ 20 */
+  /** 文字的行数（字高占几排照片，越多照片越小）：5 ~ 20 */
   textRows: 8,
+  /** 文字最大宽度（占屏宽）：0.3 ~ 1 */
+  textWidth: 0.92,
+  /** 文字最大高度（占屏高）：0.2 ~ 0.9；0 = 自动（普通屏 0.36，超宽屏更高） */
+  textHeight: 0,
+  /** 照片律动速度（文字摆动、呼吸的快慢，0 = 静止）：0 ~ 3 */
+  motionSpeed: 1,
+  /** 所有图案整体缩放：0.6 ~ 1.4 */
+  stageScale: 1,
+  /** 所有图案整体上下位置（占屏高，负数往上）：-0.3 ~ 0.3 */
+  stageOffsetY: 0,
   /** 3D 球大小：0.4 ~ 1.3 */
   sphereSize: 0.9,
   /** 3D 球上的照片数：60 ~ 1500 */
   sphereCount: 260,
   /** 3D 球转速：0 ~ 150 */
   sphereSpeed: 75,
+  /** 超宽屏（4:1、16:3 等）时球外加一圈照片环，填满两侧：true / false */
+  sphereRing: true,
   /** DNA 转速相对球转速的比例：0.1 ~ 1.5 */
   helixSpeedRatio: 0.5,
   /** 巨幕行数：4 ~ 20 */
@@ -100,7 +138,7 @@ window.SL_CONFIG = {
   },
 
   // ---------------- 画面与性能 ----------------
-  /** 画布比例：'fill' 铺满窗口、'16:9'、'32:9'、'4:1'、'custom' 自定义（用下面的宽高） */
+  /** 画布比例：'fill' 铺满窗口、'16:9'、'32:9'、'4:1'、'16:3'（酒店 24×4.5 米屏）、'custom' 自定义（用下面的宽高） */
   aspect: 'fill',
   /** 自定义比例的宽、高（只用来算比例） */
   customWidth: 3840,

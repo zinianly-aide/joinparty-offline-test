@@ -2,15 +2,15 @@
 (function () {
   'use strict';
   const { h } = SL.dom;
-  const { createTitleBanner, createWinnerCard } = SL;
+  const { createTitleBanner, createWinnerCard, settings } = SL;
 
   /**
    * 中奖揭晓：奖项横幅 + 1~10 张中奖卡片
    * 横屏按 PRESETS 排列，竖屏自动计算行列。
    */
 
-  /** 卡片高宽比：照片 1.2 + 0.06 + 翻牌 0.257 + 0.05 + 姓名 0.16 */
-  const CARD_RATIO = 1.73;
+  /** 卡片高宽比：照片 1.2 + 0.06 + 翻牌 0.257 + 0.05 + 姓名 0.16（实测 1.753，留一点余量） */
+  const CARD_RATIO = 1.77;
 
   /**
    * 横屏排法：每排人数和间距
@@ -31,6 +31,18 @@
   /** 行间距（卡宽倍数） */
   const ROW_GAP = 0.08;
 
+  /** 超宽屏（宽高比不小于这个值）自动排法改为「卡片最大」，一般就是一排 */
+  const ULTRA_WIDE = 2.4;
+  /** 按指定行数平均分 */
+  const splitRows = (n, r) => {
+    const rows = [];
+    let left = n;
+    for (let k = Math.min(r, n); k > 0; k--) {
+      rows.push(Math.ceil(left / k));
+      left -= rows[rows.length - 1];
+    }
+    return rows;
+  };
   /** 竖屏：选卡片最大的行数 */
   const autoRows = (n, W, H) => {
     let best = { rows: [n], w: 0 };
@@ -67,30 +79,44 @@
     const timers = [];
 
     /** 两排时缩小横幅 */
-    const twoRows = winners.length > 6;
+    const twoRows = () => layoutRows() > 1;
     /** 横幅高度：屏高 14%（两排 12%），窄屏按宽度限制 */
     const bannerHeight = () =>
-      Math.min(size.height * (twoRows ? 0.12 : 0.14), (size.width * 0.6) / 4.38);
-    const headHeight = () => bannerHeight() + size.height * (twoRows ? 0.05 : 0.07);
+      Math.min(size.height * (twoRows() ? 0.12 : 0.14), (size.width * 0.6) / 4.38);
+    const headHeight = () => bannerHeight() + size.height * (twoRows() ? 0.05 : 0.07);
 
     const allRevealed = () => winners.length > 0 && revealedCount >= winners.length;
     const currentSubtitle = () => (allRevealed() && subtitleDone ? subtitleDone : subtitle);
 
-    const layout = () => {
+    /** 选排法（只用来定行数，横幅高度按一排估算） */
+    const choosePlan = () => {
       const n = Math.min(10, Math.max(1, winners.length));
+      const W = size.width * 0.86;
+      const H = size.height * (1 - 0.21 - 0.08);
+      const aspect = size.width / size.height;
+      if (settings.revealRows === 'one') return { rows: [n], gap: n <= 6 ? PRESETS[n].gap : 0.15 };
+      if (settings.revealRows === 'two' && n > 1) return { rows: splitRows(n, 2), gap: 0.15 };
+      if (aspect >= 1.3 && aspect < ULTRA_WIDE && PRESETS[n]) return PRESETS[n];
+      return autoRows(n, W, H);
+    };
+    const layoutRows = () => choosePlan().rows.length;
+
+    const layout = () => {
       // 留边
       const W = size.width * 0.86;
       const H = size.height - headHeight() - size.height * 0.08;
-      const landscape = size.width / size.height >= 1.3;
-      const plan = landscape && PRESETS[n] ? PRESETS[n] : autoRows(n, W, H);
+      const plan = choosePlan();
       const cols = Math.max(...plan.rows);
       const rowCount = plan.rows.length;
       // 卡宽上限为屏宽 24%
-      const cardWidth = Math.min(
-        W / (cols + (cols - 1) * plan.gap),
-        H / (rowCount * CARD_RATIO + (rowCount - 1) * ROW_GAP),
-        size.width * 0.24,
-      );
+      // 卡片大小设置只能缩小，不会盖住奖项横幅
+      const scale = Math.min(1, Math.max(0.5, Number(settings.revealCardScale) || 1));
+      const cardWidth =
+        Math.min(
+          W / (cols + (cols - 1) * plan.gap),
+          H / (rowCount * CARD_RATIO + (rowCount - 1) * ROW_GAP),
+          size.width * 0.24,
+        ) * scale;
       const rows = [];
       let index = 0;
       for (const count of plan.rows) {
@@ -192,6 +218,8 @@
           showName = next.showName;
           cards.forEach((card) => card.setShowName(showName));
         }
+        // 排法、卡片大小可能改了
+        apply();
       },
       destroy() {
         observer.disconnect();

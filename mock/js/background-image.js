@@ -140,7 +140,15 @@
     await loadConfigImage();
   };
 
+  /** 本机文件存储（IndexedDB），音效也用 */
+  const fileStore = {
+    get: (key) => withStore('readonly', (store) => store.get(key)),
+    put: (key, file) => withStore('readwrite', (store) => store.put(file, key)),
+    remove: (key) => withStore('readwrite', (store) => store.delete(key)),
+  };
+
   Object.assign(SL, {
+    fileStore,
     backgroundImage,
     backgroundStatus,
     loadBackgroundImage,

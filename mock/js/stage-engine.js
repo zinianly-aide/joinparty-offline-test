@@ -33,8 +33,18 @@
   const IDLE_FLIP_SECONDS = 0.5;
   /** 抽奖中翻面一次的时长（秒） */
   const ROLL_FLIP_SECONDS = 0.24;
-  /** 抽奖中两次翻面之间最长停顿（秒） */
-  const ROLL_FLIP_GAP = 0.3;
+  /** 平均停顿 = 最长停顿 × 0.625（停顿在 0.25~1 倍间随机） */
+  const MEAN_GAP = 0.625;
+  /** 「每张平均几秒换一次」换算成翻完后的最长停顿 */
+  const gapFor = (interval, flipSeconds) =>
+    Math.max(0.05, Math.max(flipSeconds + 0.05, interval) - flipSeconds) / MEAN_GAP;
+  /** 文字最大高度（占屏高）：0 为自动，普通屏 0.36，越宽越高 */
+  const textHeightRatio = (view) => {
+    const set = Number(settings.textHeight) || 0;
+    if (set > 0) return Math.min(0.9, Math.max(0.2, set));
+    const aspect = view.width / view.height;
+    return Math.min(0.62, 0.36 + Math.max(0, aspect - 16 / 9) * 0.075);
+  };
   const newPlacement = () => ({
     x: 0,
     y: 0,
@@ -111,6 +121,12 @@
       /** 扫光状态 */
       /** 翻面速度（每秒进度） */
       this.flipRate = new Float32Array(POOL_SIZE).fill(1 / IDLE_FLIP_SECONDS);
+      /** 头像已中奖，尽快换掉 */
+      this.stale = new Uint8Array(POOL_SIZE);
+      /** 是否计入「画面上看得见的头像」 */
+      this.counted = new Uint8Array(POOL_SIZE);
+      this.stageScale = 1;
+      this.stageOffsetY = 0;
       /** 抽奖中下一次翻面的倒计时（秒） */
       this.nextFlip = new Float32Array(POOL_SIZE);
       /** 文字翻牌节奏：'' 未开始，'idle' 待机，'roll' 抽奖中 */
@@ -168,7 +184,13 @@
       this.updateViewport();
       this.applyEffects();
       this.app.ticker.add((ticker) => this.tick(Math.min(0.05, ticker.deltaMS / 1000)));
-      this.resizeObserver = new ResizeObserver(() => this.scheduleRelayout());
+      // resizeTo 只跟窗口大小走；面板里改画布比例时窗口没变，要自己让画布跟上，否则图案会被裁切
+      this.resizeObserver = new ResizeObserver(() => {
+        if (this.destroyed) return;
+        this.app.resize();
+        this.updateViewport();
+        this.scheduleRelayout();
+      });
       this.resizeObserver.observe(host);
     }
     get fps() {
@@ -183,12 +205,33 @@
       // 换名单后重新分配
       for (let i = 0; i < POOL_SIZE; i++) this.setCell(i, -1);
     }
+    /**
+     * 已中奖的人不再上墙：画面上的这些照片尽快翻成别人。
+     * keys 为空集合时恢复所有人。
+     */
+    setExcluded(keys) {
+      if (!this.atlas) return;
+      this.atlas.setExcluded(keys);
+      for (let i = 0; i < POOL_SIZE; i++) {
+        const person = this.cell[i] >= 0 ? this.atlas.cellPerson[this.cell[i]] : null;
+        this.stale[i] = person && keys.has(person.key) ? 1 : 0;
+      }
+    }
+    /** 取消进行中的翻面 */
+    clearFlip(i) {
+      if (this.flipCell[i] >= 0) {
+        this.atlas.reserve(this.flipCell[i], -1);
+        this.atlas.release(this.flipCell[i]);
+      }
+      this.flipCell[i] = -1;
+      this.flipT[i] = -1;
+    }
     /** 重新分配所有照片 */
     reshuffle() {
       if (!this.atlas) return;
       for (let i = 0; i < POOL_SIZE; i++) {
-        this.flipT[i] = -1;
-        this.flipCell[i] = -1;
+        this.clearFlip(i);
+        this.stale[i] = 0;
         if (this.cell[i] >= 0) {
           this.setCell(i, -1);
           this.ensureCell(i);
@@ -201,9 +244,9 @@
       this.textFlipMode = '';
       if (frozen) {
         for (let i = 0; i < POOL_SIZE; i++) {
-          if (this.flipT[i] >= 0 && this.flipCell[i] >= 0) this.setCell(i, this.flipCell[i]);
-          this.flipT[i] = -1;
-          this.flipCell[i] = -1;
+          const next = this.flipT[i] >= 0 ? this.flipCell[i] : -1;
+          this.clearFlip(i);
+          if (next >= 0) this.setCell(i, next);
         }
       }
     }
@@ -279,7 +322,9 @@
     updateViewport() {
       const width = Math.max(1, this.app.screen.width);
       const height = Math.max(1, this.app.screen.height);
-      this.view = { width, height, focal: height * (2500 / 1080) };
+      // 超宽屏拉远镜头：透视和 16:9 一致，巨幕两侧不会放大出屏
+      const wide = Math.max(1, width / height / (16 / 9));
+      this.view = { width, height, focal: height * (2500 / 1080) * wide };
       this.background?.resize(width, height);
     }
     build(kind) {
@@ -291,6 +336,8 @@
             effective.sphereCount(),
             settings.sphereSize,
             () => settings.sphereSpeed,
+            0,
+            settings.sphereRing,
           );
         case 'helix':
           return new HelixFormation(
@@ -315,8 +362,8 @@
             settings.shapeText || ' ',
             effective.textRows(),
             effective.textMax(),
-            view.width * 0.92,
-            view.height * 0.36,
+            view.width * Math.min(1, Math.max(0.3, settings.textWidth)),
+            view.height * textHeightRatio(view),
           );
           if (!points)
             return new SphereFormation(
@@ -325,7 +372,7 @@
               settings.sphereSize,
               () => settings.sphereSpeed,
             );
-          return new TextFormation(view, points);
+          return new TextFormation(view, points, () => settings.motionSpeed);
         }
       }
     }
@@ -449,6 +496,9 @@
     // ---------- 每帧 ----------
     tick(dt) {
       if (!this.atlas) return;
+      // 整体缩放和上下位置，每帧读一次
+      this.stageScale = Math.min(1.4, Math.max(0.6, Number(settings.stageScale) || 1));
+      this.stageOffsetY = Math.min(0.3, Math.max(-0.3, Number(settings.stageOffsetY) || 0));
       this.fpsValue += (1 / Math.max(0.001, dt) - this.fpsValue) * 0.05;
       // 约 0.5 秒达到目标速度
       this.energy += (this.energyTarget - this.energy) * Math.min(1, dt * 6);
@@ -541,9 +591,27 @@
       const c = this.atlas.randomCell();
       if (c >= 0) this.setCell(i, c);
     }
+    /** 看得见的照片才计入同屏去重 */
+    setCounted(i, on) {
+      const flag = on ? 1 : 0;
+      if (this.counted[i] === flag) return;
+      // 刚转到正面：这张头像画面上已经有了，在第一次显示前换成没上屏的
+      if (on && this.flipT[i] < 0 && this.atlas.shownElsewhere(this.cell[i])) {
+        const c = this.atlas.randomCell(true);
+        if (c >= 0) this.setCell(i, c);
+      }
+      this.counted[i] = flag;
+      this.atlas.reserve(this.cell[i], on ? 1 : -1);
+    }
     setCell(i, c) {
       const old = this.cell[i];
       if (old === c) return;
+      if (this.counted[i]) {
+        this.atlas.reserve(old, -1);
+        // 没有照片就不计；下次显示时重新检查是否重复
+        if (c < 0) this.counted[i] = 0;
+        else this.atlas.reserve(c, 1);
+      }
       this.atlas.release(old);
       this.cell[i] = c;
       if (c >= 0) {
@@ -572,8 +640,10 @@
     }
     hideSprite(i) {
       this.sprites[i].visible = false;
+      this.setCounted(i, false);
       this.setCell(i, -1);
-      this.flipT[i] = -1;
+      this.clearFlip(i);
+      this.stale[i] = 0;
       this.last[i * STRIDE + 7] = 0;
     }
     /** 背面的照片换人 */
@@ -584,31 +654,37 @@
         const i = Math.floor(Math.random() * POOL_SIZE);
         const idx = this.curIdx[i];
         if (idx < 0 || this.flipT[i] >= 0 || !cur.hidden(idx)) continue;
-        const c = this.atlas.randomCell();
-        if (c >= 0) this.setCell(i, c);
+        // 「背面」但其实看得见的（如 DNA 背景星云）也要避开画面上已有的头像
+        const c = this.atlas.randomCell(this.counted[i] === 1);
+        if (c >= 0) {
+          this.setCell(i, c);
+          this.stale[i] = 0;
+        }
       }
     }
     /**
-     * 换照片：
-     * - 文字：所有照片错开连续翻面换人，待机时慢，抽奖时快；
-     * - 其他图案：转到背面时换人。
+     * 换照片：只有文字图案的照片错开连续翻面换人，
+     * 待机按「文字待机间隔」，抽奖中按「抽奖中间隔」。
+     * 球 / DNA / 巨幕不按时翻，只有转到背面的照片由 swapHidden 换人。
      */
     swapByTimer(cur, dt) {
-      if (this.frozen) return;
-      if (!(cur instanceof TextFormation)) {
+      if (this.frozen || !(cur instanceof TextFormation)) {
         this.textFlipMode = '';
         return;
       }
-      if (this.roll > 0.2) {
-        this.flipAll(dt, 'roll', ROLL_FLIP_SECONDS, ROLL_FLIP_GAP);
-      } else {
-        // 平均停顿 = maxGap × 0.625，加上翻面时长 ≈ 每张平均间隔
-        const gap = Math.max(0.6, settings.textFlipGap);
-        this.flipAll(dt, 'idle', IDLE_FLIP_SECONDS, Math.max(0.1, gap - IDLE_FLIP_SECONDS) / 0.625);
-      }
+      const rolling = this.roll > 0.2;
+      const flipSeconds = rolling ? ROLL_FLIP_SECONDS : IDLE_FLIP_SECONDS;
+      const interval = rolling ? settings.rollFlipGap : settings.textFlipGap;
+      this.flipAll(
+        dt,
+        // 换图案时重新错开起始时间
+        rolling ? 'roll' : `idle-${cur.kind}`,
+        flipSeconds,
+        gapFor(Number(interval) || 1, flipSeconds),
+      );
     }
     /**
-     * 文字上的照片全部连续翻面换人。
+     * 照片全部连续翻面换人。
      * 每张翻完后停顿 maxGap × (0.25~1) 秒再翻，起始时间随机错开，避免整齐划一。
      */
     flipAll(dt, mode, flipSeconds, maxGap) {
@@ -622,9 +698,15 @@
           this.flipRate[i] = Math.max(this.flipRate[i], 1 / flipSeconds);
           continue;
         }
-        if ((this.nextFlip[i] -= dt) > 0) continue;
-        const c = this.atlas.randomCell();
+        // 屏幕外的不翻（翻面动画只在显示时推进）
+        if (!this.sprites[i].visible) continue;
+        if ((this.nextFlip[i] -= dt) > 0 && !this.stale[i]) continue;
+        const c = this.atlas.randomCell(true);
         if (c < 0) return;
+        // 占住这一格，翻到一半前不会被轮换成别人
+        this.atlas.reserve(c, 1);
+        this.atlas.retain(c);
+        this.stale[i] = 0;
         this.flipT[i] = 0;
         this.flipCell[i] = c;
         this.flipRate[i] = 1 / flipSeconds;
@@ -652,17 +734,21 @@
       const depth = F - p.z;
       if (this.cell[i] < 0 || p.a <= 0.01 || depth < F * 0.12) {
         sprite.visible = false;
+        this.setCounted(i, false);
         return;
       }
-      const k = F / depth;
+      const k = (F / depth) * this.stageScale;
       const size = p.size * k;
       const sx = this.view.width / 2 + p.x * k;
-      const sy = this.view.height / 2 + p.y * k;
+      const sy = this.view.height * (0.5 + this.stageOffsetY) + p.y * k;
       if (sx < -size || sx > this.view.width + size || sy < -size || sy > this.view.height + size) {
         sprite.visible = false;
+        this.setCounted(i, false);
         return;
       }
       sprite.visible = true;
+      // 背面淡色照片不计
+      this.setCounted(i, p.nz > -0.2 || p.shape >= 0.5);
       // 卡片形状
       const square = p.shape >= 0.5 ? 1 : 0;
       if (square !== this.spriteShape[i]) {
@@ -675,8 +761,11 @@
       if (this.flipT[i] >= 0) {
         const t = (this.flipT[i] += dt * this.flipRate[i]);
         if (t >= 0.5 && this.flipCell[i] >= 0) {
-          this.setCell(i, this.flipCell[i]);
+          const next = this.flipCell[i];
+          this.atlas.reserve(next, -1);
           this.flipCell[i] = -1;
+          this.setCell(i, next);
+          this.atlas.release(next);
         }
         if (t >= 1) {
           this.flipT[i] = -1;

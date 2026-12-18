@@ -8,19 +8,74 @@
   /** 转速 0~100 转为弧度/秒 */
   const omega = (speed) => (Math.max(0, speed) / 50) * 0.21;
   // ---------- 3D 照片球 ----------
+  /** 宽高比不小于这个值算超宽屏 */
+  const ULTRA_WIDE = 2.4;
   class SphereFormation {
-    constructor(view, count, sizeRatio, speed, initialAngle = 0) {
+    /** ring：超宽屏时球外加一圈照片环，填满两侧 */
+    constructor(view, count, sizeRatio, speed, initialAngle = 0, ring = false) {
       this.speed = speed;
       this.kind = 'sphere';
       this.angle = 0;
       this.tilt = 0.32;
-      this.count = Math.max(20, Math.floor(count));
+      this.sphereCount = Math.max(20, Math.floor(count));
+      this.count = this.sphereCount;
       this.radius = (view.height * sizeRatio) / 2 / 1.25;
       // 按球面积分配照片大小
       this.cardSize = Math.sqrt((4 * Math.PI * this.radius * this.radius) / this.count) * 0.86;
       this.cosT = Math.cos(this.tilt);
       this.sinT = Math.sin(this.tilt);
       this.angle = initialAngle;
+      this.ringCount = 0;
+      if (ring && view.width / view.height >= ULTRA_WIDE) this.setupRing(view);
+    }
+    /** 照片环：横向铺到屏宽 90%，倾角按「上下不出屏」求出 */
+    setupRing(view) {
+      const F = view.focal;
+      const ringRadius = view.width * 0.45;
+      this.ringSize = Math.min(view.height * 0.16, this.cardSize * 1.15);
+      const maxY = view.height * 0.48;
+      // 环上最靠上 / 下的点投影后不超过 maxY
+      const extentY = (tilt) => {
+        let worst = 0;
+        for (let n = 0; n < 72; n++) {
+          const phi = (n / 72) * TAU;
+          const z = ringRadius * Math.sin(phi) * Math.cos(tilt);
+          const y = ringRadius * Math.sin(phi) * Math.sin(tilt);
+          const depth = F - z;
+          if (depth <= F * 0.15) return Infinity;
+          // 近处照片透视放大，连照片半径一起算
+          worst = Math.max(worst, (Math.abs(y) * F) / depth + (this.ringSize * 0.5 * F) / depth);
+        }
+        return worst;
+      };
+      let lo = 0;
+      let hi = 0.6;
+      for (let n = 0; n < 24; n++) {
+        const mid = (lo + hi) / 2;
+        if (extentY(mid) <= maxY) lo = mid;
+        else hi = mid;
+      }
+      // 太扁看不出环，不加
+      if (lo < 0.03) return;
+      this.ringRadius = ringRadius;
+      this.ringTilt = lo;
+      this.ringCount = Math.min(260, Math.floor((TAU * ringRadius) / (this.ringSize * 1.25)));
+      this.count = this.sphereCount + this.ringCount;
+    }
+    placeRing(n, out) {
+      const phi = (n / this.ringCount) * TAU - this.angle * 0.6;
+      const c = Math.cos(phi);
+      const s = Math.sin(phi);
+      out.x = c * this.ringRadius;
+      out.y = s * this.ringRadius * Math.sin(this.ringTilt);
+      out.z = s * this.ringRadius * Math.cos(this.ringTilt);
+      out.nx = 0;
+      out.ny = 0;
+      out.nz = 1;
+      out.size = this.ringSize;
+      // 后半圈变淡
+      out.a = s < 0 ? 0.45 + 0.4 * (1 + s) : 1;
+      out.shape = 0;
     }
     get phase() {
       return this.angle;
@@ -30,7 +85,8 @@
       this.angle += omega(this.speed()) * speedMul * dt;
     }
     place(i, out) {
-      const y = 1 - (2 * (i + 0.5)) / this.count;
+      if (i >= this.sphereCount) return this.placeRing(i - this.sphereCount, out);
+      const y = 1 - (2 * (i + 0.5)) / this.sphereCount;
       const r = Math.sqrt(Math.max(0, 1 - y * y));
       const theta = i * GOLDEN_ANGLE + this.angle;
       const nx = r * Math.cos(theta);
@@ -50,7 +106,11 @@
       out.shape = 0;
     }
     hidden(i) {
-      const y = 1 - (2 * (i + 0.5)) / this.count;
+      if (i >= this.sphereCount) {
+        const phi = ((i - this.sphereCount) / this.ringCount) * TAU - this.angle * 0.6;
+        return Math.sin(phi) < -0.7;
+      }
+      const y = 1 - (2 * (i + 0.5)) / this.sphereCount;
       const r = Math.sqrt(Math.max(0, 1 - y * y));
       const nz = y * this.sinT + r * Math.sin(i * GOLDEN_ANGLE + this.angle) * this.cosT;
       return nz < -0.55;
@@ -130,10 +190,13 @@
     }
   }
   class TextFormation {
-    constructor(view, text) {
+    constructor(view, text, motion = () => 1) {
       this.text = text;
       this.kind = 'text';
+      this.motion = motion;
       this.time = 0;
+      /** 律动时间（受律动速度影响） */
+      this.beat = 0;
       this.roll = 0;
       /** 扫光位置（世界坐标 x） */
       this.sweepX = -Infinity;
@@ -148,6 +211,7 @@
     /** 抽奖时扫光：经过的照片鼓起并换人 */
     update(dt, _speedMul = 1, roll = 0) {
       this.time += dt;
+      this.beat += dt * Math.max(0, Number(this.motion()) || 0);
       this.roll = roll;
       if (roll > 0.05) {
         const span = this.halfWidth * 2;
@@ -162,8 +226,8 @@
       const x = this.text.points[i * 2];
       const y = this.text.points[i * 2 + 1];
       // 缓慢摆动和呼吸
-      const sway = Math.sin(this.time * 0.5) * 0.06;
-      const wave = Math.sin(this.time * 1.4 + x * 0.004 + y * 0.002) * 0.02;
+      const sway = Math.sin(this.beat * 0.5) * 0.06;
+      const wave = Math.sin(this.beat * 1.4 + x * 0.004 + y * 0.002) * 0.02;
       const cos = Math.cos(sway);
       const sin = Math.sin(sway);
       out.x = x * cos;
@@ -328,7 +392,15 @@
       // 按 1080 高：半径 4800，焦距 2500
       const unit = view.height / 1080;
       this.radius = 4800 * unit * (view.focal / (2500 * unit));
-      this.cardSize = cardSizeDesign * unit;
+      // 超宽屏圆柱更大、列数更多，照片总数不够排满行数时把照片放大，保持同样的高度
+      const base = cardSizeDesign * unit;
+      let scale = 1;
+      for (; scale < 1.6; scale += 0.02) {
+        const cols = Math.max(24, Math.round((TAU * this.radius) / (base * scale * 1.3)));
+        const fit = Math.max(2, Math.min(rows, Math.floor(maxCount / cols)));
+        if (fit >= rows || fit * scale >= rows) break;
+      }
+      this.cardSize = base * scale;
       this.rowSpacing = this.cardSize * 1.3;
       this.cols = Math.max(24, Math.round((TAU * this.radius) / (this.cardSize * 1.3)));
       this.rows = Math.max(2, Math.min(rows, Math.floor(maxCount / this.cols)));

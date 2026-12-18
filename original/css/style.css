@@ -24,11 +24,21 @@ body,
 .viewport {
   position: fixed;
   inset: 0;
-  background: #000;
+  /* 画布比例和窗口不一致时的两侧：和默认背景同色，上传背景图后铺背景图 */
+  background: radial-gradient(ellipse at center, #071733 0%, #02060f 75%) center / cover no-repeat;
+  background-color: #02060f;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+}
+.viewport[style*='background-image']::before {
+  /* 背景图压暗 + 虚化，衬在画布外 */
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 6, 15, 0.55);
+  backdrop-filter: blur(18px);
 }
 .viewport.hide-cursor {
   cursor: none;
@@ -835,19 +845,25 @@ body,
   }
 }
 .reveal-board .head {
+  position: relative;
+  z-index: 2;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-top: 1.5%;
+  padding-top: 1.5cqh;
 }
 .reveal-board .grid {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* 放不下时往下溢出，不会盖住奖项横幅 */
+  justify-content: safe center;
   width: 100%;
-  padding-bottom: 2.5%;
+  /* 按画布高度留底边（百分比是按宽度算的，超宽屏会留太多） */
+  padding-bottom: 2.5cqh;
 }
 .reveal-board .row {
   display: flex;

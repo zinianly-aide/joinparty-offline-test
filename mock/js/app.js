@@ -19,6 +19,10 @@
     createSettingsPanel,
     backgroundImage,
     loadBackgroundImage,
+    loadSounds,
+    startRoll,
+    stopRoll,
+    refreshRoll,
   } = SL;
 
   const panelOpen = ref(false);
@@ -48,7 +52,7 @@
   // ---------- 画布比例 ----------
   const applyFrame = () => {
     const { w, h: height } = windowSize.value;
-    const ratios = { '16:9': 16 / 9, '32:9': 32 / 9, '4:1': 4 };
+    const ratios = { '16:9': 16 / 9, '32:9': 32 / 9, '4:1': 4, '16:3': 16 / 3 };
     const ratio =
       settings.aspect === 'custom'
         ? Math.max(0.1, settings.customWidth) / Math.max(0.1, settings.customHeight)
@@ -95,6 +99,12 @@
   };
 
   watch(people, (list) => engine?.setPeople(list));
+  /** 已中奖的人不再上墙（允许重复中奖时不排除） */
+  const excludedKeys = () => (settings.allowRepeat ? new Set() : wonKeys.value);
+  watch(
+    () => [wonKeys.value, settings.allowRepeat, people.value],
+    () => engine?.setExcluded(excludedKeys()),
+  );
   watch(
     () => settings.demoPeople,
     () => {
@@ -107,8 +117,11 @@
     () => [
       settings.shapeText,
       settings.textRows,
+      settings.textWidth,
+      settings.textHeight,
       settings.sphereSize,
       settings.sphereCount,
+      settings.sphereRing,
       settings.giantRows,
       settings.giantCardSize,
       settings.quality,
@@ -126,6 +139,24 @@
       settings.quality,
     ],
     () => engine?.applyEffects(),
+  );
+
+  // ---------- 音效 ----------
+  watch(
+    () => state.value,
+    (now, before) => {
+      if (now === 'rolling') startRoll();
+      else if (before === 'rolling') stopRoll();
+    },
+  );
+  watch(
+    () => [settings.sound, settings.soundVolume, settings.rollSoundOn, settings.rollSoundVolume],
+    () => refreshRoll(),
+  );
+  // config 音频路径变了（导入配置）重新读取
+  watch(
+    () => [settings.rollSound, settings.flipSound, settings.winSound],
+    () => void loadSounds(),
   );
 
   // ---------- 界面各部分 ----------
@@ -166,7 +197,10 @@
 
   const boardProps = () => ({
     winners: winners.value,
-    pool: people.value,
+    // 照片滚动不出现已中奖的人
+    pool: settings.allowRepeat
+      ? people.value
+      : people.value.filter((p) => !wonKeys.value.has(p.key)),
     prizeName: settings.prizeName,
     subtitle: settings.prizeSubtitle,
     subtitleDone: settings.prizeSubtitleDone,
@@ -382,16 +416,36 @@
     try { await SL.mockSync(); } catch(e) { alert("Mock API unavailable: "+e.message); return; }
     render();
     void loadBackgroundImage();
+    void loadSounds();
     const instance = new StageEngine();
     engine = instance;
     await instance.init(stageHost);
     watch(backgroundImage, (canvas) => instance.setBackgroundImage(canvas), { immediate: true });
+    // 画布比例和窗口不一致时，两侧空白也铺背景图，不出黑边
+    let barsUrl = '';
+    const paintBars = (canvas) => {
+      if (barsUrl) URL.revokeObjectURL(barsUrl);
+      barsUrl = '';
+      viewport.style.backgroundImage = '';
+      if (!canvas) return;
+      canvas.toBlob(
+        (blob) => {
+          if (!blob || backgroundImage.value !== canvas) return;
+          barsUrl = URL.createObjectURL(blob);
+          viewport.style.backgroundImage = `url(${barsUrl})`;
+        },
+        'image/jpeg',
+        0.85,
+      );
+    };
+    watch(backgroundImage, paintBars, { immediate: true });
     // 导入配置等改了 config 图片路径时重新读取
     watch(
       () => settings.backgroundImage,
       () => void loadBackgroundImage(),
     );
     instance.setPeople(people.value);
+    instance.setExcluded(excludedKeys());
     watchBoot(instance);
     startLoop(null);
     window.setInterval(() => (fps.value = instance.fps), 500);
