@@ -6,8 +6,8 @@
 
   /**
    * 中奖卡片：
-   * - 入场：后三位直接显示，前三位为 ?，照片开始快速切换；
-   * - 从右向左逐位揭晓前三位；
+   * - 入场：后三位直接显示，前面几位为 ?，照片开始快速切换（六位工号即前三位）；
+   * - 从右向左逐位揭晓；
    * - 揭晓完显示中奖人照片和部门姓名。
    */
 
@@ -28,13 +28,15 @@
     let { width, active, showName } = props;
     const { person, pool, digitSeconds, enterDelay } = props;
 
-    // 后三位直接显示
-    const digits = ['?', '?', '?', ...person.empNo.slice(3, 6).split('')];
+    // 后三位直接显示，前面的逐位揭晓（工号按原样显示，不截断）
+    const empNo = String(person.empNo);
+    const hidden = Math.max(1, empNo.length - 3);
+    const digits = [...Array(hidden).fill('?'), ...empNo.slice(hidden).split('')];
     /** 每一位翻到最终数字并落定后变金色 */
-    const settled = [false, false, false];
+    const settled = Array(hidden).fill(false);
     let revealed = false;
 
-    const tones = () => digits.map((_, n) => (n < 3 && settled[n] ? 'gold' : 'blue'));
+    const tones = () => digits.map((_, n) => (n < hidden && settled[n] ? 'gold' : 'blue'));
 
     const img = h('img', { alt: '', draggable: 'false' });
     const photo = h('div.photo', {}, [img]);
@@ -131,7 +133,7 @@
     };
 
     const rollDigit = (pos, durationMs, done) => {
-      const target = person.empNo[pos];
+      const target = empNo[pos];
       clearInterval(rollTimer);
       const start = performance.now();
       rollTimer = window.setInterval(() => {
@@ -169,7 +171,7 @@
           else finish();
         });
       };
-      step(2);
+      step(hidden - 1);
     };
 
     const finish = () => {

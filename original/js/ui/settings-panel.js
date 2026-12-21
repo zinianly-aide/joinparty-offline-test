@@ -19,6 +19,7 @@
     setSoundFile,
     clearSoundFile,
     previewSound,
+    remoteFiles,
   } = SL;
 
   /*
@@ -34,14 +35,14 @@
     <div class="bar">
       <strong>参数面板</strong>
       <span class="state" data-text="state"></span>
-      <button class="fullscreen" title="全屏 / 退出全屏（F 键）" data-action="fullscreen" data-text="fullscreenButton"></button>
-      <button class="close" title="关闭（\` 键）" data-action="close">×</button>
+      <button class="fullscreen" title="全屏 / 退出全屏（F 键）" data-action="fullscreen" data-text="fullscreenButton" data-show="screen"></button>
+      <button class="close" title="关闭（\` 键）" data-action="close" data-show="screen">×</button>
     </div>
 
     <div class="scroll">
       <section class="quick">
         <h4>常用设置</h4>
-        <label>奖项名<input data-model="prizeName" /></label>
+        <label data-show="screen">奖项名<input data-model="prizeName" /></label>
         <div class="field">
           <span>中奖人数</span>
           <div class="counts">
@@ -53,17 +54,17 @@
           <label>每位揭晓（秒）<input data-model="digitSeconds" data-number type="number" min="0.3" max="5" step="0.1" /></label>
           <label>抽奖加速倍数<input data-model="rollBoost" data-number type="number" min="1" max="6" step="0.1" /></label>
         </div>
-        <label class="check"><input data-model="allowRepeat" type="checkbox" />允许重复中奖</label>
+        <label class="check" data-show="demo"><input data-model="allowRepeat" type="checkbox" />允许重复中奖</label>
         <div class="buttons">
-          <label class="file-btn">导入名单 CSV<input type="file" accept=".csv,.txt" data-file="csv" /></label>
-          <label class="file-btn">导入照片文件夹<input type="file" webkitdirectory multiple data-file="photos" /></label>
-          <button data-action="resetWinners" data-text="wonButton"></button>
-          <button data-action="fullscreen" data-text="fullscreenButtonKey"></button>
+          <label class="file-btn" data-show="demo">导入名单 CSV<input type="file" accept=".csv,.txt" data-file="csv" /></label>
+          <label class="file-btn" data-show="demo">导入照片文件夹<input type="file" webkitdirectory multiple data-file="photos" /></label>
+          <button data-action="resetWinners" data-text="wonButton" data-show="demo"></button>
+          <button data-action="fullscreen" data-text="fullscreenButtonKey" data-show="screen"></button>
         </div>
-        <p class="tip">名单 CSV 格式：工号,姓名,部门；照片文件名为工号或姓名。</p>
+        <p class="tip" data-show="demo">名单 CSV 格式：工号,姓名,部门；照片文件名为工号或姓名。</p>
         <p class="tip strong" data-text="importMessage" data-show="importMessage"></p>
       </section>
-      <section>
+      <section data-show="screen">
         <h4>排练</h4>
         <div class="buttons">
           <button data-action="button">模拟按钮</button>
@@ -125,7 +126,7 @@
         </div>`,
           )
           .join('')}
-        <p class="tip">上传的音频只存在这台电脑的浏览器里。支持 MP3 / WAV / OGG / M4A。</p>
+        <p class="tip" data-text="fileWhere"></p>
       </details>
 
       <details open>
@@ -227,7 +228,7 @@
         <label class="check"><input data-model="askFullscreen" type="checkbox" />打开页面时询问是否全屏</label>
       </details>
 
-      <details>
+      <details data-show="demo">
         <summary>名单与照片</summary>
         <label>演示人数
           <select data-model="demoPeople" data-number>
@@ -276,7 +277,7 @@
    * status()：返回 { fps, stateLabel, peopleCount, wonCount, importMessage }
    * on：close / button / abort / jump / resetWinners / useDemo / csv / photos 事件回调
    */
-  const createSettingsPanel = (status, on) => {
+  const createSettingsPanel = (status, on, { admin = false } = {}) => {
     const el = h('aside.panel', { html: TEMPLATE });
     // 面板内按键不触发快捷键
     el.addEventListener('keydown', (event) => event.stopPropagation());
@@ -288,6 +289,10 @@
         const st = status();
         return `${st.stateLabel} · ${st.fps} fps · ${st.peopleCount} 人`;
       },
+      fileWhere: () =>
+        remoteFiles.on
+          ? '上传的音频存在后端。支持 MP3 / WAV / OGG / M4A。'
+          : '上传的音频只存在这台电脑的浏览器里。支持 MP3 / WAV / OGG / M4A。',
       wonButton: () => `清空已中奖（${status().wonCount}）`,
       importMessage: () => status().importMessage,
       buttonKeys: () => `按钮键：${s.buttonKeys.join(' / ')}`,
@@ -326,6 +331,9 @@
       fixedOrder: () => s.shapeOrder === 'fixed',
       customAspect: () => s.aspect === 'custom',
       importMessage: () => !!status().importMessage,
+      // 后台网页里只改设置：隐藏排练、全屏、导入名单这些大屏现场操作
+      screen: () => !admin,
+      demo: () => !admin,
     };
 
     const recordKey = () => {

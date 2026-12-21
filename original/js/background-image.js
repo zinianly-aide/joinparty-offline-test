@@ -5,7 +5,7 @@
   const { settings } = SL;
   /*
    * 两种来源，上传的优先：
-   * 1. 参数面板上传：图片存在本机浏览器（IndexedDB），刷新、重开都还在，不会上传到服务器；
+   * 1. 参数面板上传：对接后端时存到后端（/files 接口），否则存在本机浏览器（IndexedDB）；
    * 2. config.js 的 backgroundImage 写图片路径（需要用网址打开，双击本地打开时浏览器不允许读取）。
    */
   const DB_NAME = 'starlight-lottery';
@@ -40,6 +40,24 @@
     } finally {
       db.close();
     }
+  };
+
+  /** 本机文件存储（IndexedDB） */
+  const localStore = {
+    get: (key) => withStore('readonly', (store) => store.get(key)),
+    put: (key, file) => withStore('readwrite', (store) => store.put(file, key)),
+    remove: (key) => withStore('readwrite', (store) => store.delete(key)),
+  };
+  /**
+   * 文件存储（背景图、音效共用）：
+   * 后端支持 /files 接口时存到后端，否则存本机浏览器。
+   * remoteFiles.on 由 backend.js 启动时探测后设置。
+   */
+  const remoteFiles = { on: false };
+  const fileStore = {
+    get: (key) => (remoteFiles.on ? SL.api.getFile(key) : localStore.get(key)),
+    put: (key, file) => (remoteFiles.on ? SL.api.putFile(key, file) : localStore.put(key, file)),
+    remove: (key) => (remoteFiles.on ? SL.api.removeFile(key) : localStore.remove(key)),
   };
 
   /** 画到 canvas，过大时等比缩小 */
@@ -97,7 +115,7 @@
   /** 启动时读取背景 */
   const loadBackgroundImage = async () => {
     try {
-      const blob = await withStore('readonly', (store) => store.get(KEY));
+      const blob = await fileStore.get(KEY);
       if (blob) {
         backgroundImage.value = await decodeBlob(blob);
         backgroundStatus.value = `上传的背景图${blob.name ? `：${blob.name}` : ''}`;
@@ -123,32 +141,26 @@
     backgroundStatus.value = `上传的背景图：${file.name}`;
     try {
       // 存 File 本身，文件名一起保存
-      await withStore('readwrite', (store) => store.put(file, KEY));
+      await fileStore.put(KEY, file);
     } catch (error) {
       console.warn('保存背景图失败', error);
-      backgroundStatus.value = `上传的背景图：${file.name}（浏览器空间不足，刷新后需要重新上传）`;
+      backgroundStatus.value = `上传的背景图：${file.name}（保存失败，刷新后需要重新上传）`;
     }
   };
 
   /** 删除上传的背景图，回到 config.js 的图或默认背景 */
   const clearBackgroundFile = async () => {
     try {
-      await withStore('readwrite', (store) => store.delete(KEY));
+      await fileStore.remove(KEY);
     } catch (error) {
       console.warn('删除背景图失败', error);
     }
     await loadConfigImage();
   };
 
-  /** 本机文件存储（IndexedDB），音效也用 */
-  const fileStore = {
-    get: (key) => withStore('readonly', (store) => store.get(key)),
-    put: (key, file) => withStore('readwrite', (store) => store.put(file, key)),
-    remove: (key) => withStore('readwrite', (store) => store.delete(key)),
-  };
-
   Object.assign(SL, {
     fileStore,
+    remoteFiles,
     backgroundImage,
     backgroundStatus,
     loadBackgroundImage,

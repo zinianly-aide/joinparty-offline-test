@@ -23,7 +23,10 @@
     startRoll,
     stopRoll,
     refreshRoll,
+    backend,
   } = SL;
+  /** 对接后端：名单、结果以后端为准，演示控制全部禁用 */
+  const live = backend.active;
 
   const panelOpen = ref(false);
   const cursorHidden = ref(false);
@@ -73,6 +76,7 @@
 
   // ---------- 名单 ----------
   const useDemoPeople = () => {
+    if (live) return;
     usingDemo.value = true;
     people.value = createDemoPeople(settings.demoPeople);
     resetWinners();
@@ -80,6 +84,7 @@
   };
 
   const onCsv = (text) => {
+    if (live) return;
     const list = parsePeopleCsv(text);
     if (!list.length) {
       importMessage.value = '没有读到有效名单：需要六位工号';
@@ -92,6 +97,7 @@
   };
 
   const onPhotos = (files) => {
+    if (live) return;
     const list = people.value.slice();
     const matched = attachPhotos(list, files);
     people.value = list;
@@ -100,7 +106,7 @@
 
   watch(people, (list) => engine?.setPeople(list));
   /** 已中奖的人不再上墙（允许重复中奖时不排除） */
-  const excludedKeys = () => (settings.allowRepeat ? new Set() : wonKeys.value);
+  const excludedKeys = () => (settings.allowRepeat && !live ? new Set() : wonKeys.value);
   watch(
     () => [wonKeys.value, settings.allowRepeat, people.value],
     () => engine?.setExcluded(excludedKeys()),
@@ -198,9 +204,10 @@
   const boardProps = () => ({
     winners: winners.value,
     // 照片滚动不出现已中奖的人
-    pool: settings.allowRepeat
-      ? people.value
-      : people.value.filter((p) => !wonKeys.value.has(p.key)),
+    pool:
+      settings.allowRepeat && !live
+        ? people.value
+        : people.value.filter((p) => !wonKeys.value.has(p.key)),
     prizeName: settings.prizeName,
     subtitle: settings.prizeSubtitle,
     subtitleDone: settings.prizeSubtitleDone,
@@ -245,9 +252,12 @@
     peopleCount: people.value.length,
     wonCount: wonKeys.value.size,
     importMessage: importMessage.value,
+    live,
   });
 
   const renderPanel = () => {
+    // 对接后端时大屏没有参数面板，设置都在后端的后台网页里改
+    if (live) return;
     if (panelOpen.value) {
       gear?.remove();
       gear = null;
@@ -279,6 +289,30 @@
       gear = null;
     }
   };
+
+  // ---------- 后端提示条 ----------
+  let toast = null;
+  let toastTimer = 0;
+  const renderNotice = () => {
+    const { text, level } = backend.notice.value;
+    clearTimeout(toastTimer);
+    if (!text) {
+      toast?.remove();
+      toast = null;
+      return;
+    }
+    if (!toast) {
+      toast = h('div.api-toast');
+      frame.append(toast);
+    }
+    toast.className = `api-toast ${level}`;
+    toast.textContent = text;
+    // 出错提示停留久一点；等待结果的提示一直显示到有结果
+    if (!text.startsWith('等待')) {
+      toastTimer = window.setTimeout(() => backend.say(''), level === 'error' ? 8000 : 4000);
+    }
+  };
+  watch(backend.notice, renderNotice);
 
   const render = () => {
     viewport.classList.toggle('hide-cursor', !panelOpen.value && cursorHidden.value);
@@ -355,7 +389,7 @@
       abort();
       return;
     }
-    if (event.code === 'Backquote' || (event.ctrlKey && event.code === 'Comma')) {
+    if (!live && (event.code === 'Backquote' || (event.ctrlKey && event.code === 'Comma'))) {
       event.preventDefault();
       panelOpen.value = !panelOpen.value;
       return;
@@ -367,7 +401,8 @@
     }
     if (event.ctrlKey && event.code === 'KeyR') {
       event.preventDefault();
-      resetWinners();
+      // 对接后端时中奖记录以后端为准，大屏不能清空
+      if (!live) resetWinners();
       return;
     }
     const digit = /^(Digit|Numpad)(\d)$/.exec(event.code);
@@ -412,7 +447,13 @@
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
     wakeCursor();
-    people.value = createDemoPeople(settings.demoPeople);
+    if (live) {
+      usingDemo.value = false;
+      // 先读后端设置和奖池，再建照片墙
+      await backend.init(() => state.value);
+    } else {
+      people.value = createDemoPeople(settings.demoPeople);
+    }
     render();
     void loadBackgroundImage();
     void loadSounds();

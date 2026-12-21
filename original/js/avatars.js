@@ -240,7 +240,8 @@
       urlCache.set(key, hit);
       return hit;
     }
-    if (!person.photo && person.avatar) return person.avatar;
+    if (!person.photo && (person.avatarLarge || person.avatar))
+      return person.avatarLarge || person.avatar;
     let url;
     if (person.photo) {
       url = URL.createObjectURL(person.photo);

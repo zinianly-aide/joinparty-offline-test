@@ -17,6 +17,9 @@ def download():
         list(ex.map(get,files))
     print('Downloaded',len(files)+1,'files')
 def patch():
+    if (original/'api-config.js').is_file() and (original/'js/backend.js').is_file():
+        print('Native API version detected; preserving the legacy mock snapshot.')
+        return
     shutil.copytree(original,mock,dirs_exist_ok=True)
     def replace(path,old,new):
         p=mock/path

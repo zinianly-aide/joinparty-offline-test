@@ -548,8 +548,9 @@ body,
 
 /* ===== 工号翻牌面板 ===== */
 .flip-board {
-  --flap-w: calc(var(--p) * 0.124);
-  --flap-h: calc(var(--p) * 0.169);
+  /* --fs：工号超过六位时缩小每一位 */
+  --flap-w: calc(var(--p) * 0.124 * var(--fs, 1));
+  --flap-h: calc(var(--p) * 0.169 * var(--fs, 1));
   display: flex;
   align-items: center;
   width: var(--p);
@@ -1073,4 +1074,27 @@ body,
 }
 .panel .edge-row label {
   margin: 4px 0 0;
+}
+
+/* 后端提示条（出错、等待原系统结果） */
+.api-toast {
+  position: absolute;
+  top: 2.5cqh;
+  right: 1.5cqw;
+  z-index: 40;
+  max-width: min(46cqw, 720px);
+  padding: 0.7em 1.1em;
+  border-radius: 10px;
+  font-size: clamp(13px, 2.2cqh, 22px);
+  line-height: 1.45;
+  color: #e8f1ff;
+  background: rgba(16, 32, 64, 0.88);
+  border: 1px solid rgba(120, 180, 255, 0.5);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.api-toast.error {
+  color: #ffe9e9;
+  background: rgba(90, 18, 24, 0.9);
+  border-color: rgba(255, 120, 120, 0.6);
 }

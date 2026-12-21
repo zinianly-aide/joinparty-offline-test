@@ -9,7 +9,7 @@
    *   flip 翻牌揭晓（工号每翻一下响一次）
    *   win  中奖（揭晓完成时）
    * 每个环节：参数面板上传的音频 > config.js 的音频路径 > 内置合成音效。
-   * 上传的音频存在本机浏览器（IndexedDB），不会上传到服务器。
+   * 上传的音频：对接后端时存到后端（/files 接口），否则存在本机浏览器（IndexedDB）。
    */
   const KINDS = ['roll', 'flip', 'win'];
   const LABELS = { roll: '抽奖滚动', flip: '翻牌揭晓', win: '中奖' };
@@ -220,7 +220,7 @@
       await fileStore.put(storeKey(kind), file);
     } catch (error) {
       console.warn('保存音频失败', error);
-      setStatus(kind, `上传的音频：${file.name}（浏览器空间不足，刷新后需要重新上传）`);
+      setStatus(kind, `上传的音频：${file.name}（保存失败，刷新后需要重新上传）`);
     }
   };
   const clearSoundFile = async (kind) => {

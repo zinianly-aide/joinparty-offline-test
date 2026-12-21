@@ -111,6 +111,7 @@
     };
     const startLoop = (edge) => {
       cancelRollWait();
+      SL.backend?.onIdle();
       state.value = 'loop';
       winners.value = [];
       engine()?.setFrozen(false);
@@ -134,6 +135,8 @@
       const now = performance.now();
       if (now - lastButton < settings.buttonDebounceMs) return;
       lastButton = now;
+      // 正在向后端要结果：忽略
+      if (drawing) return;
       switch (state.value) {
         case 'loop':
           // 过渡中则等过渡结束再加速
@@ -151,12 +154,30 @@
           return;
       }
     };
-    const stop = () => {
+    /** 正在等后端返回本轮结果 */
+    let drawing = false;
+    let drawToken = 0;
+    const stop = async () => {
+      const count = Math.min(10, Math.max(1, settings.winnerCount));
+      let list;
+      if (SL.backend?.active) {
+        // 对接后端：结果以后端为准，等待期间照片墙继续滚动
+        drawing = true;
+        const token = ++drawToken;
+        try {
+          list = await SL.backend.draw(count, () => token !== drawToken);
+        } catch (error) {
+          if (token === drawToken) SL.backend.say(error.message || String(error), 'error');
+          return;
+        } finally {
+          if (token === drawToken) drawing = false;
+        }
+        if (token !== drawToken || state.value !== 'rolling') return;
+        SL.backend.say('');
+      } else {
+        list = pickWinners(count, settings.allowRepeat);
+      }
       cancelRollWait();
-      const list = pickWinners(
-        Math.min(10, Math.max(1, settings.winnerCount)),
-        settings.allowRepeat,
-      );
       if (!list.length) {
         // 没人可抽
         state.value = 'loop';
@@ -181,6 +202,13 @@
     };
     /** 中止本轮 */
     const abort = () => {
+      // 向后端提交开奖时不能中止（原系统可能已经登记），只有等原系统结果时可以
+      if (drawing && SL.api.config.drawMode !== 'watch') {
+        SL.backend?.say('正在向后端读取本轮结果，不能中止', 'error');
+        return;
+      }
+      drawToken++;
+      drawing = false;
       clearTimeout(timer);
       startLoop('backToLoop');
     };
