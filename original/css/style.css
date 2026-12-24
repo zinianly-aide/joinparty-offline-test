@@ -9,7 +9,8 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #000;
+  /* 不用纯黑：脚本没加载完、切换全屏的瞬间露出来的就是它 */
+  background: #02060f;
   font-family: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif;
   user-select: none;
 }
@@ -52,14 +53,44 @@ body,
   position: absolute;
   inset: 0;
 }
+.stage-background {
+  position: absolute;
+  /* 四周多留一点，镜头漂移时不露边 */
+  inset: -2.5%;
+  will-change: transform;
+  background: center / cover no-repeat;
+  transition:
+    opacity 0.7s ease,
+    filter 0.7s ease;
+}
 .stage canvas {
+  position: relative;
   display: block;
   transition:
     opacity 0.7s ease,
     filter 0.7s ease,
     transform 0.7s ease;
 }
+.stage {
+  isolation: isolate;
+}
+.stage canvas.stage-lights {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: none;
+}
+.stage canvas.stage-lights.front {
+  mix-blend-mode: screen;
+}
 /* 揭晓时背景虚化压暗，放大一点遮住模糊边缘 */
+.stage.dimmed .stage-background {
+  opacity: 0.85;
+  filter: blur(0.4cqh);
+  transition-delay: 0.35s;
+}
 .stage.dimmed canvas {
   opacity: 0.85;
   filter: blur(0.4cqh);
@@ -277,7 +308,7 @@ body,
 
 /* ===== 开场加载动画 ===== */
 .boot {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 50;
   display: flex;
@@ -363,7 +394,18 @@ body,
   border-radius: inherit;
   background: linear-gradient(90deg, #4fd6ff, #ffe36e);
   box-shadow: 0 0 1cqh rgba(255, 220, 110, 0.7);
+  /* 脚本下载阶段没有准确进度，先缓慢走到一半 */
+  width: 0;
+  animation: boot-creep 10s cubic-bezier(0.1, 0.7, 0.3, 1) forwards;
+}
+.boot .fill.counting {
+  animation: none;
   transition: width 0.2s linear;
+}
+@keyframes boot-creep {
+  to {
+    width: 48%;
+  }
 }
 .boot .hint {
   font-size: 1.7cqh;
@@ -1097,4 +1139,73 @@ body,
   color: #ffe9e9;
   background: rgba(90, 18, 24, 0.9);
   border-color: rgba(255, 120, 120, 0.6);
+}
+
+/* ===== 切换奖项 / 区域 ===== */
+.prize-picker {
+  position: absolute;
+  top: 2.5cqh;
+  left: 1.5cqw;
+  z-index: 40;
+  width: 320px;
+  max-height: 95cqh;
+  overflow-y: auto;
+  padding: 16px;
+  border-radius: 12px;
+  color: #e8f1ff;
+  background: rgba(10, 22, 48, 0.94);
+  border: 1px solid rgba(120, 180, 255, 0.45);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+}
+.prize-picker.busy {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.prize-picker .label {
+  margin-bottom: 8px;
+  font-size: 14px;
+  color: rgba(220, 235, 255, 0.7);
+}
+.prize-picker .list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.prize-picker button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid transparent;
+}
+.prize-picker button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.prize-picker button:focus-visible {
+  outline: 2px solid #7fc8ff;
+  outline-offset: 1px;
+}
+.prize-picker button.on {
+  color: #ffd96a;
+  border-color: rgba(255, 210, 90, 0.7);
+}
+.prize-picker em {
+  flex: none;
+  font-style: normal;
+  font-size: 13px;
+  opacity: 0.75;
+}
+.prize-picker .tip {
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(220, 235, 255, 0.6);
 }

@@ -6,16 +6,14 @@
   /*
    * 两种来源，上传的优先：
    * 1. 参数面板上传：对接后端时存到后端（/files 接口），否则存在本机浏览器（IndexedDB）；
-   * 2. config.js 的 backgroundImage 写图片路径（需要用网址打开，双击本地打开时浏览器不允许读取）。
+   * 2. config.js 的 backgroundImage 写图片路径，双击打开网页也能显示。
+   * 图片由网页直接铺在照片画布后面，不经过显卡贴图。
    */
-  const DB_NAME = 'starlight-lottery';
+  const DB_NAME = 'starlight-lottery-release';
   const STORE = 'files';
   const KEY = 'background';
-  /** 图片最长边，超过时缩小（显卡纹理上限，也省显存） */
-  const MAX_SIDE = 4096;
-
-  /** 当前背景图（canvas），null 表示用默认背景 */
-  const backgroundImage = ref(null);
+  /** 当前背景图的地址，空表示用默认背景 */
+  const backgroundImage = ref('');
   /** 当前背景说明，显示在参数面板 */
   const backgroundStatus = ref('默认背景');
 
@@ -60,54 +58,46 @@
     remove: (key) => (remoteFiles.on ? SL.api.removeFile(key) : localStore.remove(key)),
   };
 
-  /** 画到 canvas，过大时等比缩小 */
-  const toCanvas = (image, width, height) => {
-    const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas;
-  };
-  const decodeBlob = async (blob) => {
-    const bitmap = await createImageBitmap(blob);
-    try {
-      return toCanvas(bitmap, bitmap.width, bitmap.height);
-    } finally {
-      bitmap.close?.();
-    }
-  };
-  const decodeUrl = (url) =>
+  /** 确认图片能显示，不能显示时报错 */
+  const checkImage = (url) =>
     new Promise((resolve, reject) => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => resolve(toCanvas(img, img.naturalWidth, img.naturalHeight));
+      img.onload = () => resolve(url);
       img.onerror = () => reject(new Error('图片加载失败'));
       img.src = url;
     });
+  let blobUrl = '';
+  /** 换成新的背景图地址，释放上一张上传的图片 */
+  const useUrl = (url) => {
+    backgroundImage.value = url;
+    if (blobUrl && blobUrl !== url) URL.revokeObjectURL(blobUrl);
+    blobUrl = url.startsWith('blob:') ? url : '';
+  };
+  /** 上传的图片 */
+  const useBlob = async (blob) => {
+    const url = URL.createObjectURL(blob);
+    try {
+      useUrl(await checkImage(url));
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      throw error;
+    }
+  };
 
   /** 没有上传的图片时，用 config.js 里的路径 */
   const loadConfigImage = async () => {
     const url = String(settings.backgroundImage || '').trim();
     if (!url) {
-      backgroundImage.value = null;
+      useUrl('');
       backgroundStatus.value = '默认背景';
       return;
     }
-    if (location.protocol === 'file:') {
-      console.warn('config.js：双击本地打开时浏览器不允许读取背景图，请用参数面板上传');
-      backgroundImage.value = null;
-      backgroundStatus.value = `config.js 的背景图（${url}）需要用网址打开才能显示，本地请用上传`;
-      return;
-    }
     try {
-      backgroundImage.value = await decodeUrl(url);
+      useUrl(await checkImage(url));
       backgroundStatus.value = `config.js 的背景图：${url}`;
     } catch {
       console.warn(`config.js：背景图 ${url} 加载失败，已改用默认背景`);
-      backgroundImage.value = null;
+      useUrl('');
       backgroundStatus.value = `背景图 ${url} 加载失败，已用默认背景`;
     }
   };
@@ -117,7 +107,7 @@
     try {
       const blob = await fileStore.get(KEY);
       if (blob) {
-        backgroundImage.value = await decodeBlob(blob);
+        await useBlob(blob);
         backgroundStatus.value = `上传的背景图${blob.name ? `：${blob.name}` : ''}`;
         return;
       }
@@ -130,14 +120,12 @@
   /** 上传背景图：先解码确认是图片，再存起来 */
   const setBackgroundFile = async (file) => {
     if (!file) return;
-    let canvas;
     try {
-      canvas = await decodeBlob(file);
+      await useBlob(file);
     } catch {
       alert('这个文件不是能识别的图片，请换 JPG / PNG / WebP');
       return;
     }
-    backgroundImage.value = canvas;
     backgroundStatus.value = `上传的背景图：${file.name}`;
     try {
       // 存 File 本身，文件名一起保存

@@ -54,17 +54,37 @@
           return 'sphereToHelix';
         case 'giant':
           return 'helixToGiant';
+        case 'journey':
+          return from === 'text' ? 'textToSphere' : 'backToLoop';
       }
     };
     const enter = (kind, edge) => {
       const e = engine();
       if (!e) return;
+      // 文字不管从哪个图案切过来、还是开场第一个出现，都用同一种出场方式
+      if (kind === 'text') edge = 'giantToText';
+      // 文字散开也一样；揭晓后回到照片墙除外
+      else if (stageKind.value === 'text' && edge && edge !== 'backToLoop') edge = 'textToSphere';
       const spec = edge
         ? settings.transitions[edge]
         : { type: 'dissolve', duration: 1.6, stagger: 0.5, easing: 'smooth' };
-      e.show(kind, spec);
-      stageKind.value = kind;
+      const shown = e.show(kind, spec);
+      stageKind.value = shown;
       clearTimeout(timer);
+      if (shown === 'journey') {
+        // 旅程走到文字后，停留 textSeconds 再开始下一趟
+        e.onArrive = () => {
+          stageKind.value = 'text';
+          if (state.value !== 'loop') return;
+          clearTimeout(timer);
+          timer = window.setTimeout(
+            () => advance('text'),
+            Math.max(0.5, settings.textSeconds) * 1000,
+          );
+        };
+        return;
+      }
+      kind = shown;
       if (kind === 'backdrop') return;
       lastKind = kind;
       const hold = (spec.duration + Math.max(0.5, SEGMENT[kind]())) * 1000;
@@ -72,6 +92,7 @@
     };
     /** 下一段 */
     const advance = (kind) => {
+      if (settings.shapeOrder === 'journey') return enter('journey', edgeTo('journey', kind));
       if (settings.shapeOrder === 'random') {
         const next = drawRandom();
         return enter(next, edgeTo(next, kind));
@@ -116,6 +137,7 @@
       winners.value = [];
       engine()?.setFrozen(false);
       engine()?.setEnergy(1);
+      if (settings.shapeOrder === 'journey') return enter('journey', edge);
       if (settings.shapeOrder === 'random') {
         let next = drawRandom();
         // 从不同的图案开始
@@ -139,9 +161,22 @@
       if (drawing) return;
       switch (state.value) {
         case 'loop':
+          if (
+            !SL.backend?.active &&
+            !SL.people.value.some((p) => settings.allowRepeat || !SL.wonKeys.value.has(p.key))
+          ) {
+            SL.backend?.say(
+              SL.people.value.length ? '本轮已无可抽人员' : '请先在参数面板导入名单',
+              'error',
+            );
+            return;
+          }
+          if (!SL.backend?.active) SL.backend?.say('');
           // 过渡中则等过渡结束再加速
           clearTimeout(timer);
           state.value = 'rolling';
+          // 已成形的图案直接加速，转场中按键则先落位
+          stageKind.value = engine()?.landJourney() || stageKind.value;
           startRollWhenSettled();
           return;
         case 'rolling':
@@ -158,14 +193,14 @@
     let drawing = false;
     let drawToken = 0;
     const stop = async () => {
-      const count = Math.min(10, Math.max(1, settings.winnerCount));
+      const count = Math.min(10, Math.max(1, Math.round(settings.winnerCount) || 1));
       let list;
       if (SL.backend?.active) {
         // 对接后端：结果以后端为准，等待期间照片墙继续滚动
         drawing = true;
         const token = ++drawToken;
         try {
-          list = await SL.backend.draw(count, () => token !== drawToken);
+          list = await SL.backend.draw(count);
         } catch (error) {
           if (token === drawToken) SL.backend.say(error.message || String(error), 'error');
           return;
@@ -173,15 +208,19 @@
           if (token === drawToken) drawing = false;
         }
         if (token !== drawToken || state.value !== 'rolling') return;
-        SL.backend.say('');
+        SL.backend.say(
+          list.length < count ? `本轮只抽出 ${list.length} 人（应抽 ${count} 人）` : '',
+        );
       } else {
         list = pickWinners(count, settings.allowRepeat);
       }
       cancelRollWait();
       if (!list.length) {
-        // 没人可抽
+        // 没人可抽：回到待机，过一会儿继续播放
         state.value = 'loop';
         engine()?.setEnergy(1);
+        clearTimeout(timer);
+        timer = window.setTimeout(() => advance(stageKind.value), 3000);
         return;
       }
       winners.value = list;
@@ -202,8 +241,8 @@
     };
     /** 中止本轮 */
     const abort = () => {
-      // 向后端提交开奖时不能中止（原系统可能已经登记），只有等原系统结果时可以
-      if (drawing && SL.api.config.drawMode !== 'watch') {
+      // 向后端提交开奖后不能中止（后端可能已经登记）
+      if (drawing) {
         SL.backend?.say('正在向后端读取本轮结果，不能中止', 'error');
         return;
       }

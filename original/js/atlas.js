@@ -40,6 +40,8 @@
       this.cellsByImage = new Map();
       /** 不再上墙的人（已中奖），key 集合 */
       this.excluded = new Set();
+      /** 还占着格子、但已不在名单里的人 */
+      this.gone = new Set();
       /** 每个头像当前在画面上用了几次（同一画面尽量不重复） */
       this.imageUse = new Map();
       this.loading = 0;
@@ -85,10 +87,11 @@
       // 描边颜色变化，全部重画
       this.setPeople(this.people, true);
     }
-    /** 换名单 */
+    /** 换名单；整面墙重新加载时返回 true，只更新变动的人时返回 false */
     setPeople(list, force = false) {
-      if (!force && list === this.people) return;
+      if (!force && (list === this.people || this.updatePeople(list))) return false;
       this.people = list;
+      this.gone.clear();
       this.generation++;
       this.loadStartedAt = performance.now();
       this.resident.clear();
@@ -96,16 +99,56 @@
       this.cellPerson.fill(null);
       this.ready.fill(0);
       this.deck = [];
-      // 打乱顺序
+      this.shuffleQueue(list);
+      const fill = Math.min(this.capacity, list.length);
+      for (let c = 0; c < fill; c++) this.assign(c, this.nextPerson());
+      this.loadTotal = this.loading;
+      return true;
+    }
+    /** 打乱顺序 */
+    shuffleQueue(list) {
       this.queue = list.slice();
       for (let i = this.queue.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [this.queue[i], this.queue[j]] = [this.queue[j], this.queue[i]];
       }
       this.queueIndex = 0;
-      const fill = Math.min(this.capacity, list.length);
-      for (let c = 0; c < fill; c++) this.assign(c, this.nextPerson());
-      this.loadTotal = this.loading;
+    }
+    /**
+     * 名单只变了一部分（有人中奖、撤销等）：没变的照片留在墙上，只换变动的人，画面不闪。
+     * 变动超过一半时返回 false，由 setPeople 整面重来。
+     */
+    updatePeople(list) {
+      const byKey = new Map(list.map((p) => [p.key, p]));
+      const gone = new Set();
+      let kept = 0;
+      for (const person of this.cellPerson) {
+        if (!person) continue;
+        const now = byKey.get(person.key);
+        if (now && now.avatar === person.avatar && now.photo === person.photo) kept++;
+        else gone.add(person.key);
+      }
+      if (!kept || kept < gone.size) return false;
+      this.people = list;
+      this.gone = gone;
+      this.deck = [];
+      this.shuffleQueue(list);
+      this.fillFree();
+      return true;
+    }
+    /** 空格子和已离开的人的格子，换成还没有格子的人 */
+    fillFree() {
+      for (let c = 0; c < this.capacity; c++) {
+        const old = this.cellPerson[c];
+        if (old && !this.gone.has(old.key)) continue;
+        const person = this.nextPerson();
+        if (!person) return;
+        // 这一格正在画面上时，「画面上出现几次」的计数转给新的人
+        const shown = old ? this.imageUse.get(imageKey(old)) || 0 : 0;
+        if (shown) this.imageUse.delete(imageKey(old));
+        this.assign(c, person);
+        if (shown) this.imageUse.set(imageKey(person), shown);
+      }
     }
     /**
      * 头像加载完（最多 3 秒）再开始分配。
@@ -124,6 +167,7 @@
     setExcluded(keys) {
       this.excluded = new Set(keys);
       this.deck = [];
+      if (this.people.length) this.fillFree();
     }
     /**
      * 分配一张照片：每个头像轮流发一次，发完重新洗牌。
@@ -185,6 +229,12 @@
         this.imageUse.size < this.cellsByImage.size
       );
     }
+    /** 这个人在画面上不止一张，而且还有没上过画面的头像可换 */
+    repeated(cell) {
+      const person = cell >= 0 ? this.cellPerson[cell] : null;
+      if (!person || this.imageUse.size >= this.cellsByImage.size) return false;
+      return (this.imageUse.get(imageKey(person)) || 0) > 1;
+    }
     reserve(cell, delta) {
       const person = cell >= 0 ? this.cellPerson[cell] : null;
       if (!person) return;
@@ -213,10 +263,10 @@
     /** 重新洗牌 */
     refillDeck() {
       this.cellsByImage.clear();
-      const used = Math.min(this.capacity, this.people.length);
-      for (let c = 0; c < used; c++) {
+      for (let c = 0; c < this.capacity; c++) {
         const person = this.cellPerson[c];
-        if (!person || !this.ready[c] || this.excluded.has(person.key)) continue;
+        if (!person || !this.ready[c]) continue;
+        if (this.excluded.has(person.key) || this.gone.has(person.key)) continue;
         const key = imageKey(person);
         const list = this.cellsByImage.get(key);
         if (list) list.push(c);

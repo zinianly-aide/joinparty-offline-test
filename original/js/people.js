@@ -115,7 +115,9 @@
    * 解析名单 CSV（工号,姓名,部门）。
    * 无表头时按前三列，工号补足六位。
    */
-  const parsePeopleCsv = (text) => {
+  const parsePeopleCsv = (text, stats = {}) => {
+    stats.invalid = 0;
+    stats.duplicates = 0;
     const lines = text
       .replace(/^﻿/, '')
       .split(/\r?\n/)
@@ -138,8 +140,16 @@
     const used = new Set();
     for (let i = start; i < lines.length; i++) {
       const cells = splitCsvLine(lines[i]);
-      const empNo = (cells[noCol] || '').replace(/\D/g, '').slice(-6).padStart(6, '0');
-      if (!/^\d{6}$/.test(empNo) || used.has(empNo)) continue;
+      const raw = cells[noCol] || '';
+      if (!/^\d{1,6}$/.test(raw)) {
+        stats.invalid++;
+        continue;
+      }
+      const empNo = raw.padStart(6, '0');
+      if (used.has(empNo)) {
+        stats.duplicates++;
+        continue;
+      }
       used.add(empNo);
       list.push({
         key: `emp-${empNo}`,

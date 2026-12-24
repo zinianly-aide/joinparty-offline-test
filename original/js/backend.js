@@ -5,8 +5,7 @@
   const { api, settings, mergeSettings, replaceSettings, people, wonKeys, remoteFiles } = SL;
   const cfg = api.config;
 
-  const PENDING_KEY = 'starlight-lottery:pending-round:v1';
-  const SHOWN_KEY = 'starlight-lottery:last-shown-round:v1';
+  const PENDING_KEY = 'starlight-lottery-release:pending-round:v1';
 
   /** 面板和提示条显示用的后端状态 */
   const info = ref({
@@ -15,11 +14,11 @@
     poolCount: 0,
     wonCount: 0,
     currentPrizeId: '',
+    statusPrizeId: '',
     latestRoundId: '',
     state: '',
     prizes: [],
     areas: [],
-    missingPhotos: null,
     settingsOnServer: false,
     lastSync: 0,
     lastRound: null,
@@ -49,8 +48,15 @@
     }
   };
 
-  /** 抽奖区域：后端 /status 给了 currentAreaId（后台网页设置）就跟后端，否则用 api-config.js */
-  let area = String(cfg.area || '');
+  /** 抽奖区域编号，空 = 全部；在大屏上选（按 P），记在本机，刷新后不变 */
+  const AREA_KEY = 'starlight-lottery-release:area:v1';
+  let area = String(readJson(AREA_KEY) || '');
+  const setArea = (next) => {
+    area = next;
+    writeJson(AREA_KEY, next || null);
+  };
+  /** 演示后端的后台网页也能改区域（/status 的 currentAreaId），改了就跟着变 */
+  let serverArea = '';
 
   /** 字符串转固定种子（缺照片时画占位头像用） */
   const seedOf = (text) => {
@@ -90,7 +96,12 @@
   };
   const applyPrizes = (prizes) => {
     const list = Array.isArray(prizes) ? prizes : [];
-    const current = list.find((p) => p.selected) || list[0] || null;
+    // 当前奖项：/prizes 的 selected，没有就看 /status 的 currentPrizeId
+    const current =
+      list.find((p) => p.selected) ||
+      list.find((p) => String(p.prizeId) === info.value.statusPrizeId) ||
+      list[0] ||
+      null;
     patch({ prizes: list, currentPrizeId: current ? String(current.prizeId) : '' });
     applyPrizeName();
   };
@@ -101,29 +112,42 @@
       revision,
       poolCount: Number(data?.poolCount) || 0,
       wonCount: Number(data?.wonCount) || 0,
+      statusPrizeId: String(data?.currentPrizeId || ''),
       latestRoundId: String(data?.latestRoundId || ''),
       state: String(data?.state || ''),
       eventId: String(data?.eventId || ''),
     });
-    if (typeof data?.currentAreaId === 'string') area = data.currentAreaId;
+    if (typeof data?.currentAreaId === 'string' && data.currentAreaId !== serverArea) {
+      serverArea = data.currentAreaId;
+      setArea(serverArea);
+    }
   };
 
-  /** 全量同步：状态、奖项、区域、奖池、已中奖 */
+  /** 名单内容没变（只是换了奖项等）：保留原来的，照片墙不用重新加载 */
+  const samePeople = (a, b) => {
+    if (a.length !== b.length) return false;
+    const old = new Map(a.map((p) => [p.key, p]));
+    return b.every((p) => {
+      const q = old.get(p.key);
+      return q && q.name === p.name && q.dept === p.dept && q.avatar === p.avatar;
+    });
+  };
+
+  /** 全量同步：状态、奖项、奖池、已中奖 */
   const syncAll = () => {
     if (syncing) return syncing;
     syncing = (async () => {
       try {
         const st = await api.status();
         applyStatus(st.data, st.revision);
-        const [prizes, areas, pool, won] = await Promise.all([
+        const [prizes, pool, won] = await Promise.all([
           api.prizes(),
-          api.areas().catch(() => ({ data: [] })),
           api.pool(area),
           api.winners({ area }).catch(() => ({ items: [] })),
         ]);
         applyPrizes(prizes.data);
-        patch({ areas: Array.isArray(areas.data) ? areas.data : [] });
-        people.value = pool.items.map(toPerson);
+        const list = pool.items.map(toPerson);
+        if (!samePeople(people.value, list)) people.value = list;
         const keys = new Set();
         for (const w of won.items) {
           if (!w.status || w.status === 'VALID') keys.add(`emp-${w.empNo}`);
@@ -131,10 +155,6 @@
         wonKeys.value = keys;
         patch({ revision: pool.revision ?? info.value.revision, lastSync: Date.now() });
         dirty = false;
-        void api
-          .missingPhotos(area)
-          .then((res) => patch({ missingPhotos: res.items.length }))
-          .catch(() => patch({ missingPhotos: null }));
       } catch (error) {
         patch({ online: false });
         say(`后端同步失败：${errorText(error)}`, 'error');
@@ -153,6 +173,54 @@
       .then((res) => applyPrizes(res.data))
       .catch(() => {});
 
+  // ---------- 切换奖项和区域 ----------
+  /** 等正在进行的同步结束，再完整同步一次 */
+  const resync = async () => {
+    if (syncing) await syncing.catch(() => {});
+    await syncAll();
+  };
+  /** 上一轮请求过但还不知道结果时不能切换，否则结果会对不上 */
+  const checkNoPending = () => {
+    if (readJson(PENDING_KEY)) throw new Error('上一轮还没有结果，请先按两次 Enter 完成上一轮');
+  };
+  /** 07 切换奖项，成功后重新读取奖项和名单 */
+  const selectPrize = async (prizeId) => {
+    checkNoPending();
+    if (prizeId === info.value.currentPrizeId) return;
+    try {
+      await api.selectPrize({ prizeId, expectedRevision: info.value.revision });
+    } catch (error) {
+      if (error.status === 409) {
+        await resync().catch(() => {});
+        throw new Error(`${errorText(error)}，数据已刷新，请重新选择`);
+      }
+      throw error;
+    }
+    await resync();
+  };
+  /** 切换区域：只影响大屏读名单（02）和开奖（08）时带的 area */
+  const selectArea = async (areaId) => {
+    checkNoPending();
+    if (areaId === area) return;
+    const before = area;
+    setArea(areaId);
+    try {
+      await resync();
+    } catch (error) {
+      setArea(before);
+      throw error;
+    }
+  };
+  /** 05 读取区域列表；后端没有分区时为空 */
+  const loadAreas = async () => {
+    try {
+      const { data } = await api.areas();
+      patch({ areas: Array.isArray(data) ? data : [] });
+    } catch {
+      patch({ areas: [] });
+    }
+  };
+
   // ---------- 轮询 ----------
   let pollTimer = 0;
   const poll = async () => {
@@ -162,7 +230,6 @@
       const wasOffline = !before.online;
       const changed = st.revision !== before.revision;
       applyStatus(st.data, st.revision);
-      if (wasOffline) say('后端已恢复连接');
       const idle = showState() === 'loop';
       if (changed || wasOffline) {
         if (idle) await syncAll();
@@ -171,10 +238,12 @@
           patch({ revision: before.revision });
         }
       }
+      if (wasOffline) say('后端已恢复连接');
       // 后台网页改了大屏设置 / 背景图 / 音效：待机时生效，抽奖揭晓中等回到待机
       if (idle) await syncSettings(st.data);
     } catch (error) {
-      if (info.value.online) say(`后端连接中断：${errorText(error)}`, 'error');
+      // keep：断线期间提示一直显示，恢复后自动消失
+      if (info.value.online) say(`后端连接中断：${errorText(error)}`, 'error keep');
       patch({ online: false });
     } finally {
       pollTimer = window.setTimeout(poll, Math.max(0.5, Number(cfg.pollSeconds) || 2) * 1000);
@@ -229,15 +298,17 @@
     const res = await api.winners({ roundId });
     return res.items.filter((w) => !w.status || w.status === 'VALID');
   };
+  /** 开场动画结束后要显示的提示 */
+  let startNotice = '';
   const recoverPending = async () => {
     const pending = readJson(PENDING_KEY);
     if (!pending?.roundId) return;
     try {
       const list = await roundWinners(pending.roundId);
+      // 后端已抽完、但大屏没显示完就关了或刷新了：下次开奖直接显示这一轮
       if (list.length) {
-        writeJson(PENDING_KEY, null);
-        writeJson(SHOWN_KEY, pending.roundId);
-        say(`上一轮 ${pending.roundId} 已在后端登记 ${list.length} 人（断线前已完成，不重复抽取）`);
+        writeJson(PENDING_KEY, Object.assign(pending, { done: true }));
+        startNotice = '上一轮已经抽完，但中奖人还没显示完。按两次 Enter 显示上一轮的中奖人';
       }
       // 没查到：保留，下次开奖用同一个 roundId 重试
     } catch {
@@ -252,12 +323,19 @@
     return `R${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${pad(Math.floor(Math.random() * 1000), 3)}`;
   };
 
+  /** 已拿到结果、正在大屏上显示的轮次；显示完才清除，中途刷新可以重新显示 */
+  let showingRound = '';
+  const clearShown = () => {
+    if (showingRound && readJson(PENDING_KEY)?.roundId === showingRound)
+      writeJson(PENDING_KEY, null);
+    showingRound = '';
+  };
+
   /** 中奖人登记到本地（照片墙移除） */
   const markWon = (list, roundId, prizeName) => {
     const next = new Set(wonKeys.value);
     for (const p of list) next.add(p.key);
     wonKeys.value = next;
-    writeJson(SHOWN_KEY, roundId);
     patch({
       latestRoundId: roundId,
       lastRound: { roundId, prizeName, winners: list.map((p) => p.empNo) },
@@ -271,15 +349,17 @@
     let pending = readJson(PENDING_KEY);
     if (
       pending &&
-      (pending.prizeId !== prizeId || pending.area !== area || pending.count !== count)
+      (pending.done ||
+        pending.prizeId !== prizeId ||
+        pending.area !== area ||
+        pending.count !== count)
     ) {
-      // 参数变了：先确认上次那一轮后端到底有没有完成
+      // 上一轮没显示完，或参数变了：先查上一轮后端到底有没有完成
       const done = await roundWinners(pending.roundId);
       if (done.length) {
-        writeJson(PENDING_KEY, null);
+        showingRound = pending.roundId;
         const list = done.map(toPerson);
         markWon(list, pending.roundId, done[0].prizeName || '');
-        say(`上次未显示的一轮 ${pending.roundId} 已在后端完成，直接揭晓`);
         return list;
       }
       pending = null;
@@ -315,56 +395,31 @@
       writeJson(PENDING_KEY, null);
       if (error.status === 409) {
         await syncAll().catch(() => {});
+        // 版本变了：刷新后再按一次就行；版本没变：名额或人数不够等，再按也没用，只显示原因
+        if (info.value.revision === pending.expectedRevision)
+          throw new Error(`${errorText(error)}，按 Esc 返回照片墙`);
         throw new Error(`${errorText(error)}，已重新同步，请再按一次`);
       }
       throw error;
     }
-    writeJson(PENDING_KEY, null);
     const data = res.data || {};
     const list = (Array.isArray(data.winners) ? data.winners : []).map(toPerson);
-    if (!list.length) throw new Error('后端没有返回中奖人');
-    if (list.length !== count) say(`本轮只抽出 ${list.length} 人（请求 ${count} 人）`);
+    if (!list.length) {
+      writeJson(PENDING_KEY, null);
+      throw new Error('后端没有返回中奖人，按 Esc 返回照片墙');
+    }
+    showingRound = pending.roundId;
     patch({ revision: res.revision });
-    markWon(list, pending.roundId, data.prizeName || '');
+    const prize = info.value.prizes.find((p) => String(p.prizeId) === prizeId);
+    markWon(list, pending.roundId, data.prizeName || prize?.name || '');
     void refreshPrizes();
     return list;
-  };
-
-  /** 原系统抽取：等最新一轮结果出来 */
-  const drawByWatch = async (cancelled) => {
-    const lastShown = readJson(SHOWN_KEY);
-    let waited = false;
-    for (;;) {
-      if (cancelled()) throw new Error('已中止');
-      try {
-        const st = await api.status();
-        applyStatus(st.data, st.revision);
-        const roundId = String(st.data?.latestRoundId || '');
-        if (roundId && roundId !== lastShown && st.data?.state !== 'DRAWING') {
-          const done = await roundWinners(roundId);
-          if (done.length) {
-            const list = done.map(toPerson);
-            markWon(list, roundId, done[0].prizeName || '');
-            void refreshPrizes();
-            if (waited) say('');
-            return list;
-          }
-        }
-      } catch (error) {
-        say(`读取结果失败：${errorText(error)}，继续重试…`, 'error');
-      }
-      if (!waited) {
-        waited = true;
-        say('等待原系统抽取结果…');
-      }
-      await new Promise((r) => window.setTimeout(r, 1000));
-    }
   };
 
   // ---------- 对外 ----------
   const backend = {
     get active() {
-      return api.enabled;
+      return !!cfg.baseUrl;
     },
     info,
     notice,
@@ -374,7 +429,7 @@
     },
     /** 启动：读设置、恢复上一轮、同步数据、开始轮询 */
     async init(getState) {
-      if (!api.enabled) return;
+      if (!cfg.baseUrl) return;
       showState = getState || showState;
       await loadRemoteSettings();
       await recoverPending();
@@ -383,18 +438,26 @@
         const st = await api.status();
         settingsRevision = st.data?.settingsRevision ?? null;
         filesRevision = st.data?.filesRevision ?? null;
-        if (readJson(SHOWN_KEY) === null) writeJson(SHOWN_KEY, info.value.latestRoundId || '');
       } catch {
         // 连不上也继续启动，轮询会自动重连
       }
       pollTimer = window.setTimeout(poll, 1000);
     },
     /** 第二次 Enter：拿本轮结果 */
-    draw(count, cancelled = () => false) {
-      return cfg.drawMode === 'watch' ? drawByWatch(cancelled) : drawByApi(count);
+    draw: drawByApi,
+    selectPrize,
+    selectArea,
+    loadAreas,
+    /** 中奖人全部显示完 */
+    onShown: clearShown,
+    /** 开场动画结束 */
+    onReady() {
+      if (startNotice) say(startNotice, 'keep');
+      startNotice = '';
     },
     /** 回到待机时，抽奖中积压的变化补同步 */
     onIdle() {
+      clearShown();
       if (dirty) void syncAll().catch(() => {});
     },
     dispose() {

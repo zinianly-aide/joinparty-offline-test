@@ -12,6 +12,28 @@
     },
     expo: (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t)),
   };
+  /**
+   * 银河路径：从右下方银河深处的一个亮点出来，向左绕过来再流到目标位置。
+   * q 为 0~1，seed 决定离主流的远近，返回屏幕坐标（以中心为原点）和远近 k（1 为正常大小）。
+   */
+  const FAR = 0.09;
+  const riverPoint = { x: 0, y: 0, k: 1 };
+  const riverAt = (q, seed, tx, ty, w, h, spread = 1) => {
+    const r = 1 - q;
+    const c0 = r * r * r;
+    const c1 = 3 * r * r * q;
+    const c2 = 3 * r * q * q;
+    const c3 = q * q * q;
+    const s1 = ((seed * 97.31) % 1) - 0.5;
+    const s2 = ((seed * 53.17) % 1) - 0.5;
+    // 越近散得越开，到位前收拢
+    const wide = h * spread * (0.1 + 0.75 * q) * r;
+    const swirl = Math.sin(q * 5 + seed * 6.283) * h * 0.05 * r;
+    riverPoint.x = c0 * w * 0.3 + c1 * w * 0.2 - c2 * w * 0.5 + c3 * tx + s1 * wide * 1.6;
+    riverPoint.y = c0 * h * 0.3 + c1 * h * 0.3 - c2 * h * 0.5 + c3 * ty + s2 * wide + swirl;
+    riverPoint.k = Math.pow(FAR, r) * (1 + 0.5 * q * q * r * (0.5 + seed));
+    return riverPoint;
+  };
   /** 配对排序依据 */
   const sortKeyOf = (type, p, seed) => {
     switch (type) {
@@ -19,6 +41,8 @@
         return Math.atan2(p.y, p.x);
       case 'explode':
       case 'zoom':
+      case 'approach':
+      case 'galaxy':
         return seed;
       default:
         return p.x + p.y * 0.001;
@@ -32,6 +56,11 @@
         return Math.min(1, Math.abs(to.x) / extent);
       case 'explode':
         return Math.min(1, Math.hypot(from.x, from.y) / extent);
+      case 'galaxy':
+        // 从左到右依次落位
+        return Math.min(1, Math.max(0, 0.4 + (0.4 * to.x) / extent + seed * 0.2));
+      case 'wind':
+        return Math.min(1, Math.max(0, 0.4 + (0.4 * from.x) / extent + seed * 0.2));
       case 'vortex':
         return (Math.atan2(to.y, to.x) / (Math.PI * 2) + 0.5) % 1;
       default:
@@ -77,9 +106,9 @@
   };
   /**
    * 过渡中某张照片的位置。
-   * e 进度，seed 随机数，h 画面高度，focal 焦距。
+   * e 进度，seed 随机数，h、w 画面高宽，focal 焦距。
    */
-  const transitionPlacement = (type, a, b, e, seed, h, focal, out) => {
+  const transitionPlacement = (type, a, b, e, seed, h, focal, out, w) => {
     const bump = Math.sin(Math.PI * Math.min(1, Math.max(0, e)));
     switch (type) {
       case 'morph': {
@@ -141,6 +170,76 @@
         }
         break;
       }
+      case 'galaxy': {
+        // 旧图案的照片先被吸进银河深处，再顺着银河流回来，聚成新图案
+        const OUT = 0.27;
+        let k;
+        let sx;
+        let sy;
+        if (e < OUT) {
+          const q = Math.pow(e / OUT, 1.8);
+          const ka = focal / (focal - a.z);
+          const start = riverAt(0, seed, 0, 0, w, h);
+          copy(a, out);
+          k = Math.pow(Math.max(0.01, ka), 1 - q) * Math.pow(FAR, q);
+          const bend = Math.sin(Math.PI * q) * h * 0.16;
+          sx = lerp(a.x * ka, start.x, q) + bend * (seed - 0.5);
+          sy = lerp(a.y * ka, start.y, q) + bend;
+          out.size = lerp(a.size, b.size, q);
+          out.nx = a.nx * (1 - q);
+          out.ny = a.ny * (1 - q);
+          out.nz = lerp(a.nz, 1, q);
+          out.a = lerp(a.a, b.a * 0.5, q);
+        } else {
+          const p = (e - OUT) / (1 - OUT);
+          const q = 1 - Math.pow(1 - p, 1.45);
+          const kb = focal / (focal - b.z);
+          const river = riverAt(q, seed, b.x * kb, b.y * kb, w, h);
+          copy(b, out);
+          k = river.k * lerp(1, kb, q);
+          sx = river.x;
+          sy = river.y;
+          // 飞行途中微微翻转，到位时摆正
+          out.nx = b.nx + Math.sin(q * 9 + seed * 20) * 0.7 * (1 - q);
+          out.ny = b.ny + Math.cos(q * 7 + seed * 30) * 0.4 * (1 - q);
+          out.a = b.a * Math.min(1, 0.5 + p * 2);
+        }
+        const len = Math.hypot(out.nx, out.ny, out.nz) || 1;
+        out.nx /= len;
+        out.ny /= len;
+        out.nz /= len;
+        out.x = sx / k;
+        out.y = sy / k;
+        out.z = focal - focal / k;
+        break;
+      }
+      case 'wind': {
+        // 像被风从左往右吹散，顺着气流飘成新图案
+        blend(a, b, e, out);
+        const curl = Math.sin(e * 6.5 + seed * 6.283 + a.x * 0.002);
+        out.x += bump * w * (0.1 + seed * 0.16);
+        out.y += bump * h * (curl * 0.16 - 0.1 + (seed - 0.5) * 0.3);
+        out.z += bump * h * (0.15 + seed * 0.5);
+        break;
+      }
+      case 'approach': {
+        // 旧图案冲过镜头散去，新图案整体从远处一个小点飞近，直到正常大小
+        const OUT = 0.3;
+        if (e < OUT) {
+          const q = e / OUT;
+          copy(a, out);
+          out.z += q * q * focal * 0.6;
+          out.a = a.a * (1 - q);
+        } else {
+          const q = (e - OUT) / (1 - OUT);
+          copy(b, out);
+          // 画面上的大小从 3% 匀滑放大到 100%
+          const scale = Math.pow(0.03, 1 - q);
+          out.z = focal - (focal - b.z) / scale;
+          out.a = b.a * Math.min(1, q * 4);
+        }
+        break;
+      }
       case 'zoom': {
         // 旧图案冲向镜头，新图案从远处推进
         if (e < 0.5) {
@@ -173,5 +272,13 @@
     out.a = 0;
   };
 
-  Object.assign(SL, { EASE, sortKeyOf, staggerOrder, transitionPlacement, appearFrom, vanishTo });
+  Object.assign(SL, {
+    riverAt,
+    EASE,
+    sortKeyOf,
+    staggerOrder,
+    transitionPlacement,
+    appearFrom,
+    vanishTo,
+  });
 })();

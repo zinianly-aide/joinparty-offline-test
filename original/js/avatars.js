@@ -177,22 +177,69 @@
     ctx.restore();
   };
   /** 读取头像位图并裁成正方形 */
-  /** 示例头像位图缓存 */
+  /** 演示头像（内嵌数据）位图缓存 */
   const remoteCache = new Map();
-  const loadRemote = (url) => {
+  const loadEmbedded = (url) => {
     let hit = remoteCache.get(url);
     if (!hit) {
-      hit = fetch(url, { mode: 'cors' })
-        .then((res) => {
-          if (!res.ok) throw new Error(String(res.status));
-          return res.blob();
-        })
+      hit = fetch(url)
+        .then((res) => res.blob())
         .then((blob) => createImageBitmap(blob));
       // 失败不缓存
       hit.catch(() => remoteCache.delete(url));
       remoteCache.set(url, hit);
     }
     return hit;
+  };
+
+  /*
+   * 后端照片：
+   * - 最多同时下载 4 张。浏览器对同一地址最多 6 个连接，要给开奖等接口留出来；
+   * - 裁成小图压缩后再缓存，原图用完就释放，照片再大也不会占满内存。
+   */
+  const PHOTO_CONNECTIONS = 4;
+  let photoActive = 0;
+  const photoQueue = [];
+  const nextPhoto = () => {
+    while (photoActive < PHOTO_CONNECTIONS && photoQueue.length) {
+      photoActive++;
+      photoQueue
+        .shift()()
+        .finally(() => {
+          photoActive--;
+          nextPhoto();
+        });
+    }
+  };
+  const inPhotoQueue = (task) =>
+    new Promise((resolve, reject) => {
+      photoQueue.push(() => task().then(resolve, reject));
+      nextPhoto();
+    });
+  /** 地址 → 压缩后的小图；null 表示后端没有这张照片 */
+  const photoCache = new Map();
+  const drawAndClose = (bitmap, size) => {
+    const canvas = cropSquare(bitmap, size);
+    bitmap.close();
+    return canvas;
+  };
+  const loadRemotePhoto = async (url, size) => {
+    if (photoCache.has(url)) {
+      const small = photoCache.get(url);
+      if (!small) throw new Error('404');
+      return drawAndClose(await createImageBitmap(small), size);
+    }
+    const canvas = await inPhotoQueue(async () => {
+      const res = await fetch(url, { priority: 'low', signal: AbortSignal.timeout(30000) });
+      if (res.status === 404) photoCache.set(url, null);
+      if (!res.ok) throw new Error(String(res.status));
+      return drawAndClose(await createImageBitmap(await res.blob()), size);
+    });
+    canvas
+      .convertToBlob({ type: 'image/webp', quality: 0.9 })
+      .then((small) => photoCache.set(url, small))
+      .catch(() => {});
+    return canvas;
   };
   /** 裁成正方形，竖图取偏上部分 */
   const cropSquare = (bitmap, size) => {
@@ -219,7 +266,9 @@
     }
     if (person.avatar) {
       try {
-        return cropSquare(await loadRemote(person.avatar), size);
+        if (person.avatar.startsWith('data:'))
+          return cropSquare(await loadEmbedded(person.avatar), size);
+        return await loadRemotePhoto(person.avatar, size);
       } catch {
         // 加载失败时降级
       }
@@ -261,5 +310,9 @@
     return url;
   };
 
-  Object.assign(SL, { drawPortrait, loadAvatarBitmap, avatarUrl });
+  /** 卡通头像地址（没有照片或照片加载不出来时用） */
+  const portraitUrl = (person, size) =>
+    avatarUrl({ key: `portrait-${person.key}`, seed: person.seed }, size);
+
+  Object.assign(SL, { drawPortrait, loadAvatarBitmap, avatarUrl, portraitUrl });
 })();

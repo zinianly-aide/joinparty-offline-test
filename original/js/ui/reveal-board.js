@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const { h } = SL.dom;
-  const { createTitleBanner, createWinnerCard, settings } = SL;
+  const { createTitleBanner, createWinnerCard, preloadPhotos, settings } = SL;
 
   /**
    * 中奖揭晓：奖项横幅 + 1~10 张中奖卡片
@@ -153,11 +153,12 @@
     };
 
     let current = layout();
+    const ready = preloadPhotos(pool, winners);
     const cards = winners.map((person, index) =>
       createWinnerCard(
         {
           person,
-          pool,
+          ready,
           width: current.cardWidth,
           active: activeIndex === -1 || activeIndex === index,
           digitSeconds,

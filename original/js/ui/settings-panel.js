@@ -61,7 +61,8 @@
           <button data-action="resetWinners" data-text="wonButton" data-show="demo"></button>
           <button data-action="fullscreen" data-text="fullscreenButtonKey" data-show="screen"></button>
         </div>
-        <p class="tip" data-show="demo">名单 CSV 格式：工号,姓名,部门；照片文件名为工号或姓名。</p>
+        <p class="tip" data-show="demo">CSV 的前三列依次为工号、姓名、部门，照片文件名为工号或姓名。</p>
+        <p class="tip strong" data-show="sampleList">当前使用演示名单，请在正式抽奖前导入现场名单。</p>
         <p class="tip strong" data-text="importMessage" data-show="importMessage"></p>
       </section>
       <section data-show="screen">
@@ -110,18 +111,18 @@
         <summary>音效</summary>
         <label class="check"><input data-model="sound" type="checkbox" />音效总开关</label>
         <label><span data-text="soundVolume"></span><input data-model="soundVolume" data-number type="range" min="0" max="1" step="0.05" /></label>
-        ${['roll', 'flip', 'win']
+        ${['before', 'roll', 'after', 'flip', 'win']
           .map(
             (kind) => `
         <div class="edge">
-          <div class="edge-title">${{ roll: '抽奖滚动（循环播放）', flip: '翻牌揭晓（每翻一下）', win: '中奖（揭晓完成）' }[kind]}</div>
+          <div class="edge-title">${{ before: '抽奖前（背景音乐）', roll: '抽奖中（背景音乐）', after: '抽奖后（背景音乐）', flip: '翻牌（每翻一下）', win: '中奖（揭晓完成）' }[kind]}</div>
           <label class="check"><input data-model="${kind}SoundOn" type="checkbox" />开启</label>
           <label><span data-text="${kind}SoundVolume"></span><input data-model="${kind}SoundVolume" data-number type="range" min="0" max="1" step="0.05" /></label>
           <p class="tip" data-text="${kind}SoundStatus"></p>
           <div class="buttons">
             <label class="file-btn">上传音频<input type="file" accept="audio/*" data-file="sound" data-arg="${kind}" /></label>
             <button data-action="previewSound" data-arg="${kind}">试听</button>
-            <button data-action="clearSound" data-arg="${kind}">恢复内置</button>
+            <button data-action="clearSound" data-arg="${kind}">恢复默认</button>
           </div>
         </div>`,
           )
@@ -136,9 +137,10 @@
         <label>3D 球<input data-model="sphereSeconds" data-number type="number" min="0.5" step="0.5" /></label>
         <label>DNA（分裂后）<input data-model="helixSeconds" data-number type="number" min="0.5" step="0.5" /></label>
         <label>巨幕<input data-model="giantSeconds" data-number type="number" min="0.5" step="0.5" /></label>
-        <label>文字待机：每张照片平均几秒换一次头像<input data-model="textFlipGap" data-number type="number" min="0.6" max="10" step="0.1" /></label>
+        <label>文字待机：每隔几秒来一阵翻牌<input data-model="textFlipGap" data-number type="number" min="1" max="20" step="0.5" /></label>
         <label>文字抽奖中：每张照片平均几秒换一次头像<input data-model="rollFlipGap" data-number type="number" min="0.3" max="3" step="0.05" /></label>
-        <label>图案顺序<select data-model="shapeOrder">
+        <label>待机播放方式<select data-model="shapeOrder">
+            <option value="journey">星河旅程（银河→球→DNA→巨幕→漫天头像→文字）</option>
             <option value="random">随机（每种轮一遍再洗牌）</option>
             <option value="fixed">固定（文字→球→DNA→巨幕→球）</option>
           </select></label>
@@ -151,6 +153,7 @@
         <label><span data-text="textWidth"></span><input data-model="textWidth" data-number type="range" min="0.3" max="1" step="0.02" /></label>
         <label><span data-text="textHeight"></span><input data-model="textHeight" data-number type="range" min="0" max="0.9" step="0.02" /></label>
         <label><span data-text="motionSpeed"></span><input data-model="motionSpeed" data-number type="range" min="0" max="3" step="0.1" /></label>
+        <label><span data-text="cameraDrift"></span><input data-model="cameraDrift" data-number type="range" min="0" max="2" step="0.1" /></label>
         <label><span data-text="stageScale"></span><input data-model="stageScale" data-number type="range" min="0.6" max="1.4" step="0.02" /></label>
         <label><span data-text="stageOffsetY"></span><input data-model="stageOffsetY" data-number type="range" min="-0.3" max="0.3" step="0.01" /></label>
         <label><span data-text="sphereSize"></span><input data-model="sphereSize" data-number type="range" min="0.4" max="1.3" step="0.05" /></label>
@@ -158,14 +161,16 @@
         <label><span data-text="sphereSpeed"></span><input data-model="sphereSpeed" data-number type="range" min="0" max="150" /></label>
         <label class="check"><input data-model="sphereRing" type="checkbox" />超宽屏时球外加一圈照片环（填满两侧）</label>
         <label><span data-text="helixSpeedRatio"></span><input data-model="helixSpeedRatio" data-number type="range" min="0.1" max="1.5" step="0.05" /></label>
-        <label><span data-text="giantRows"></span><input data-model="giantRows" data-number type="range" min="4" max="20" /></label>
-        <label><span data-text="giantCardSize"></span><input data-model="giantCardSize" data-number type="range" min="80" max="260" step="5" /></label>
+        <label><span data-text="giantRows"></span><input data-model="giantRows" data-number type="range" min="3" max="20" /></label>
+        <label><span data-text="giantCardSize"></span><input data-model="giantCardSize" data-number type="range" min="80" max="600" step="5" /></label>
         <label><span data-text="giantSpeed"></span><input data-model="giantSpeed" data-number type="range" min="0" max="150" /></label>
         <label>照片描边颜色<input data-model="ringColor" data-lazy type="color" /></label>
       </details>
 
       <details>
         <summary>过渡动画</summary>
+        <label class="check"><input data-model="stageLights" type="checkbox" />星河转场与抽奖光效</label>
+        <p class="tip">星河旅程使用整套编排。下方单项过渡用于固定、随机播放和排练。星河旅程的文字回到银河也使用第一项，选择随风飘散可保持整套效果。</p>
         ${TRANSITION_EDGES.map(
           (edge) => `
         <div class="edge">
@@ -195,7 +200,7 @@
             <option value="32:9">32:9</option>
             <option value="4:1">4:1</option>
             <option value="16:3">16:3（酒店 24×4.5 米屏）</option>
-            <option value="custom">自定义</option>
+            <option value="custom">自定义（默认 9216×1728）</option>
           </select>
         </label>
         <div class="edge-row" data-show="customAspect">
@@ -228,7 +233,7 @@
         <label class="check"><input data-model="askFullscreen" type="checkbox" />打开页面时询问是否全屏</label>
       </details>
 
-      <details data-show="demo">
+      <details data-show="demoData">
         <summary>名单与照片</summary>
         <label>演示人数
           <select data-model="demoPeople" data-number>
@@ -314,26 +319,28 @@
         s.textHeight > 0
           ? `文字最大高度 ${Math.round(s.textHeight * 100)}% 屏高`
           : '文字最大高度：自动（拖到最左为自动）',
+      cameraDrift: () => `镜头漂移幅度 ${Math.round(s.cameraDrift * 100)}%`,
       motionSpeed: () => `照片律动速度 ${Math.round(s.motionSpeed * 100)}%`,
       stageScale: () => `图案整体大小 ${Math.round(s.stageScale * 100)}%`,
       stageOffsetY: () =>
         `图案上下位置 ${s.stageOffsetY > 0 ? '下移' : s.stageOffsetY < 0 ? '上移' : ''} ${Math.round(Math.abs(s.stageOffsetY) * 100)}%`,
       revealCardScale: () => `中奖卡片大小 ${Math.round(s.revealCardScale * 100)}%`,
       soundVolume: () => `总音量 ${Math.round(s.soundVolume * 100)}%`,
-      rollSoundVolume: () => `音量 ${Math.round(s.rollSoundVolume * 100)}%`,
-      flipSoundVolume: () => `音量 ${Math.round(s.flipSoundVolume * 100)}%`,
-      winSoundVolume: () => `音量 ${Math.round(s.winSoundVolume * 100)}%`,
-      rollSoundStatus: () => `当前：${soundStatus.value.roll}`,
-      flipSoundStatus: () => `当前：${soundStatus.value.flip}`,
-      winSoundStatus: () => `当前：${soundStatus.value.win}`,
     };
+    for (const kind of ['before', 'roll', 'after', 'flip', 'win']) {
+      TEXTS[`${kind}SoundVolume`] = () => `音量 ${Math.round(s[`${kind}SoundVolume`] * 100)}%`;
+      TEXTS[`${kind}SoundStatus`] = () => `当前：${soundStatus.value[kind]}`;
+    }
     const SHOWS = {
+      sampleList: () => !admin && status().usingDemo,
       fixedOrder: () => s.shapeOrder === 'fixed',
       customAspect: () => s.aspect === 'custom',
       importMessage: () => !!status().importMessage,
       // 后台网页里只改设置：隐藏排练、全屏、导入名单这些大屏现场操作
       screen: () => !admin,
       demo: () => !admin,
+      // js/api.js 里 demo: false 时没有演示名单
+      demoData: () => !admin && !!SL.api?.config.demo,
     };
 
     const recordKey = () => {
@@ -390,6 +397,7 @@
     const FILES = {
       async csv(input) {
         const file = input.files?.[0];
+        input.value = '';
         if (!file) return;
         const buffer = await file.arrayBuffer();
         // UTF-8 解码失败时按 GBK 读取

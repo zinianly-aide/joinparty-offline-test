@@ -152,7 +152,8 @@
         const n = i - this.perStrand * 2;
         const y = 1 - 2 * frac(n * 0.618034 + 0.05);
         const r = Math.sqrt(Math.max(0, 1 - y * y));
-        const theta = n * GOLDEN_ANGLE + this.angle * 0.06;
+        // 和上下位置用不同的步长，才会散开，不排成一条线
+        const theta = frac(n * 0.7548777) * TAU + this.angle * 0.06;
         out.x = Math.cos(theta) * r * this.nebulaRadius;
         out.y = y * this.view.height * 0.5;
         out.z = -this.view.height * 0.9 + Math.sin(theta) * r * this.view.height * 0.4;
@@ -194,53 +195,60 @@
       this.text = text;
       this.kind = 'text';
       this.motion = motion;
-      this.time = 0;
-      /** 律动时间（受律动速度影响） */
+      /** 律动时间（受律动速度影响，抽奖中加快） */
       this.beat = 0;
       this.roll = 0;
-      /** 扫光位置（世界坐标 x） */
-      this.sweepX = -Infinity;
       this.count = text.count;
       this.lift = view.height * 0.028;
-      // 方格排列
-      this.cardSize = Math.min(view.height * 0.24, text.spacing * 0.94);
+      this.cardSize = Math.min(view.height * 0.24, text.spacing * 0.97);
       let max = 0;
       for (let n = 0; n < text.count; n++) max = Math.max(max, Math.abs(text.points[n * 2]));
       this.halfWidth = max + this.cardSize;
     }
-    /** 抽奖时扫光：经过的照片鼓起并换人 */
     update(dt, _speedMul = 1, roll = 0) {
-      this.time += dt;
-      this.beat += dt * Math.max(0, Number(this.motion()) || 0);
+      const motion = Math.max(0, Number(this.motion()) || 0);
+      this.swing = Math.min(1, motion) * (1 + roll * 0.6);
+      this.beat += dt * motion * (1 + roll * 1.6);
       this.roll = roll;
-      if (roll > 0.05) {
-        const span = this.halfWidth * 2;
-        // 每遍约 1.1 秒
-        const p = (this.time / 1.1) % 1;
-        this.sweepX = -this.halfWidth + p * span;
-      } else {
-        this.sweepX = -Infinity;
-      }
+    }
+    /** 待机翻牌的先后：最左 0，最右 1，波浪略微倾斜 */
+    flipOrder(i) {
+      const x = this.text.points[i * 2] / this.halfWidth;
+      const y = this.text.points[i * 2 + 1] / this.halfWidth;
+      return Math.min(1, Math.max(0, 0.5 + x * 0.46 + y * 0.2));
+    }
+    /** 抽奖中翻牌的先后：一道波从左到右经过，波到哪里翻到哪里（单位：遍） */
+    flipOffset(i) {
+      return (
+        (this.text.points[i * 2] / this.halfWidth) * 0.75 +
+        (this.text.points[i * 2 + 1] / this.halfWidth) * 0.35
+      );
     }
     place(i, out) {
       const x = this.text.points[i * 2];
       const y = this.text.points[i * 2 + 1];
-      // 缓慢摆动和呼吸
+      const swing = this.swing ?? 1;
+      const card = this.cardSize;
+      // 整体缓慢摆动
       const sway = Math.sin(this.beat * 0.5) * 0.06;
-      const wave = Math.sin(this.beat * 1.4 + x * 0.004 + y * 0.002) * 0.02;
+      // 像旗面一样从左往右传的波浪，叠一层小波，不那么规则
+      const phase = this.beat * 1.7 - (x / this.halfWidth) * 5 - (y / this.halfWidth) * 2.2;
+      const wave = Math.sin(phase);
+      const ripple = Math.sin(phase * 1.9 + 1.3 + (y / this.halfWidth) * 4);
+      const bulge = (wave + ripple * 0.35) * swing;
       const cos = Math.cos(sway);
       const sin = Math.sin(sway);
-      out.x = x * cos;
-      out.z = -x * sin + wave * this.cardSize * 4;
-      if (this.roll > 0.05) {
-        const d = (x - this.sweepX) / (this.cardSize * 1.6);
-        out.z += this.roll * this.cardSize * 1.4 * Math.exp(-d * d);
-      }
-      out.y = y - this.lift;
-      out.nx = sin;
-      out.ny = 0;
-      out.nz = cos;
-      out.size = this.cardSize;
+      out.x = x * cos + Math.cos(phase) * card * 0.06 * swing;
+      out.y = y - this.lift - bulge * card * 0.28;
+      out.z = -x * sin + bulge * card;
+      // 照片跟着波面倾斜
+      const nx = sin - Math.cos(phase) * 0.15 * swing;
+      const ny = Math.cos(phase) * 0.05 * swing;
+      const len = Math.hypot(nx, ny, cos);
+      out.nx = nx / len;
+      out.ny = ny / len;
+      out.nz = cos / len;
+      out.size = card * (1 + 0.03 * bulge);
       out.a = 1;
       out.shape = 0;
     }
@@ -258,11 +266,15 @@
     if (hasDotGlyphs(text)) {
       const dots = layoutDotText(text);
       if (dots.points.length) {
-        // 照片间距为屏高 4%，最宽占屏宽 91%
-        const unit = Math.min(maxHeight * 0.1117, maxWidth / (dots.width + 1));
+        // 排满高度，太宽时按宽度缩小
+        const unit = Math.min(maxHeight / dots.height, maxWidth / dots.width);
         const out = new Float32Array(dots.points.length);
         for (let n = 0; n < out.length; n++) out[n] = dots.points[n] * unit;
-        return { points: out, count: out.length / 2, spacing: unit };
+        return {
+          points: out,
+          count: out.length / 2,
+          spacing: dots.spacing * unit,
+        };
       }
     }
     const canvas = document.createElement('canvas');

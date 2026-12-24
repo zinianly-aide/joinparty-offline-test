@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const { h } = SL.dom;
-  const { createFlipBoard, avatarUrl, playDing } = SL;
+  const { createFlipBoard, avatarUrl, portraitUrl, playDing } = SL;
 
   /**
    * 中奖卡片：
@@ -15,18 +15,18 @@
   const ROLL_MS = 170;
   /** 照片切换间隔 */
   const SWAP_MS = 120;
-  /** 预加载头像数 */
-  const PRELOAD = 24;
+  /** 预加载头像数，所有卡片共用 */
+  const PRELOAD = 40;
   /** 一次翻牌动画的时长 */
   const FLIP_DONE_MS = 380;
 
   /**
    * props：person、pool、width、
-   * active、digitSeconds、enterDelay、showName；onRevealed：揭晓完成回调
+   * ready（共用的已加载照片地址）、active、digitSeconds、enterDelay、showName；onRevealed：揭晓完成回调
    */
   const createWinnerCard = (props, onRevealed) => {
     let { width, active, showName } = props;
-    const { person, pool, digitSeconds, enterDelay } = props;
+    const { person, ready, digitSeconds, enterDelay } = props;
 
     // 后三位直接显示，前面的逐位揭晓（工号按原样显示，不截断）
     const empNo = String(person.empNo);
@@ -54,7 +54,7 @@
     };
     el.style.animationDelay = `${enterDelay}ms`;
 
-    const labelText = `${person.dept} / ${person.name}`;
+    const labelText = [person.dept, person.name].filter(Boolean).join(' / ');
     /** 部门姓名字号：字多时缩小 */
     const labelSize = () => {
       const units = Array.from(labelText).reduce(
@@ -82,10 +82,7 @@
     const timers = [];
     let rollTimer = 0;
     let swapTimer = 0;
-    /** 已加载的头像地址 */
-    const ready = [];
     let started = false;
-    let lastPick = -1;
     let avatarSrc = '';
 
     const later = (ms, fn) => timers.push(window.setTimeout(fn, ms));
@@ -98,29 +95,31 @@
       board.setDigits(digits);
     };
 
-    const randomColleague = () => {
-      const list = pool.filter((p) => p.key !== person.key);
-      if (!list.length) return person;
-      let n = Math.floor(Math.random() * list.length);
-      if (n === lastPick) n = (n + 1) % list.length;
-      lastPick = n;
-      return list[n];
+    /**
+     * 中奖人照片：大图、小图同时加载，用已经加载好的里面最清楚的；
+     * 都没加载出来先用卡通头像，加载好再换上，不会空白。
+     */
+    let winnerSrc = '';
+    let winnerRank = -1;
+    const offerWinner = (url, rank) => {
+      if (rank <= winnerRank) return;
+      winnerRank = rank;
+      winnerSrc = url;
+      if (revealed) setAvatar(url);
     };
-
-    /** 预加载头像 */
-    const preload = () => {
-      const seen = new Set();
-      for (let n = 0; n < PRELOAD * 2 && seen.size < PRELOAD; n++) {
-        const url = avatarUrl(randomColleague(), 360);
-        if (seen.has(url)) continue;
-        seen.add(url);
+    const loadWinner = () => {
+      if (person.photo) return offerWinner(avatarUrl(person, 360), 2);
+      offerWinner(portraitUrl(person, 360), 0);
+      [person.avatar, person.avatarLarge].forEach((url, n) => {
+        if (!url) return;
         const pre = new Image();
-        pre.onload = () => ready.push(url);
+        pre.fetchPriority = 'high';
+        pre.onload = () => offerWinner(url, n + 1);
         pre.src = url;
-      }
-      const winner = new Image();
-      winner.src = avatarUrl(person, 360);
+        preloads.push(pre);
+      });
     };
+    const preloads = [];
 
     /** 切换照片 */
     const swapPhoto = () => {
@@ -155,8 +154,8 @@
 
     /** 入场，开始切换照片 */
     const intro = () => {
-      setAvatar(avatarUrl(randomColleague(), 360));
-      preload();
+      loadWinner();
+      swapPhoto();
       swapTimer = window.setInterval(swapPhoto, SWAP_MS);
     };
 
@@ -176,7 +175,7 @@
 
     const finish = () => {
       clearInterval(swapTimer);
-      setAvatar(avatarUrl(person, 360));
+      setAvatar(winnerSrc);
       photo.classList.add('locked');
       revealed = true;
       el.classList.add('revealed');
@@ -213,5 +212,23 @@
     };
   };
 
-  Object.assign(SL, { createWinnerCard });
+  /** 揭晓时快速切换用的同事照片（小图），返回已加载好的地址，会陆续增加 */
+  const preloadPhotos = (pool, winners) => {
+    const ready = [];
+    const skip = new Set(winners.map((p) => p.key));
+    const list = pool.filter((p) => !skip.has(p.key));
+    for (let n = 0; n < PRELOAD && list.length; n++) {
+      const [person] = list.splice(Math.floor(Math.random() * list.length), 1);
+      const url = (!person.photo && person.avatar) || avatarUrl(person, 360);
+      const pre = new Image();
+      pre.fetchPriority = 'low';
+      pre.onload = () => ready.push(url);
+      pre.src = url;
+    }
+    // 一张都没加载出来时先用卡通头像
+    ready.push(portraitUrl({ key: 'cover', seed: Math.floor(Math.random() * 1e9) }, 360));
+    return ready;
+  };
+
+  Object.assign(SL, { createWinnerCard, preloadPhotos });
 })();

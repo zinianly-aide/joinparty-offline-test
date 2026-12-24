@@ -3,11 +3,11 @@
   'use strict';
   const { reactive, watch } = SL.reactivity;
   const TRANSITION_EDGES = [
-    { key: 'textToSphere', label: '文字 → 3D 球' },
+    { key: 'textToSphere', label: '文字散开（变成其他图案）' },
     { key: 'sphereToHelix', label: '球 → DNA（分裂）' },
     { key: 'helixToGiant', label: 'DNA → 巨幕' },
     { key: 'giantToSphere', label: '巨幕 → 3D 球' },
-    { key: 'giantToText', label: '巨幕 → 文字（每轮带文字时）' },
+    { key: 'giantToText', label: '出现文字（2027 F10）' },
     { key: 'backToLoop', label: '揭晓后回到照片墙' },
   ];
   const TRANSITION_TYPES = [
@@ -17,6 +17,9 @@
     { value: 'vortex', label: '旋涡' },
     { value: 'dissolve', label: '渐隐渐显' },
     { value: 'zoom', label: '穿越缩放' },
+    { value: 'galaxy', label: '银河汇聚' },
+    { value: 'wind', label: '随风飘散' },
+    { value: 'approach', label: '由远及近' },
   ];
   const EASINGS = [
     { value: 'smooth', label: '平滑' },
@@ -34,27 +37,28 @@
     prizeSubtitle: '正在揭晓获奖员工...',
     prizeSubtitleDone: '恭喜以下获奖员工',
     showWinnerName: true,
-    textSeconds: 5,
-    textFlipGap: 1.2,
-    rollFlipGap: 0.45,
+    textSeconds: 8,
+    textFlipGap: 4.5,
+    rollFlipGap: 0.7,
     sphereSeconds: 5,
     helixSeconds: 2,
     giantSeconds: 5,
     textEveryCycle: false,
-    shapeOrder: 'random',
+    shapeOrder: 'journey',
     textRows: 8,
     textWidth: 0.92,
     textHeight: 0,
     motionSpeed: 1,
+    cameraDrift: 0.6,
     stageScale: 1,
     stageOffsetY: 0,
-    sphereSize: 0.9,
+    sphereSize: 1.2,
     sphereCount: 260,
     sphereSpeed: 75,
     sphereRing: true,
     helixSpeedRatio: 0.5,
-    giantRows: 9,
-    giantCardSize: 220,
+    giantRows: 5,
+    giantCardSize: 420,
     giantSpeed: 75,
     rollBoost: 3,
     winnerCount: 3,
@@ -65,34 +69,41 @@
     allowRepeat: false,
     sound: true,
     soundVolume: 0.8,
+    beforeSoundOn: true,
+    beforeSoundVolume: 0.4,
+    beforeSound: 'sounds/抽奖前.mp3',
     rollSoundOn: true,
-    rollSoundVolume: 0.5,
-    rollSound: '',
+    rollSoundVolume: 0.6,
+    rollSound: 'sounds/抽奖中.mp3',
+    afterSoundOn: true,
+    afterSoundVolume: 0.5,
+    afterSound: 'sounds/抽奖后.mp3',
     flipSoundOn: true,
     flipSoundVolume: 0.8,
-    flipSound: '',
+    flipSound: 'sounds/翻牌.mp3',
     winSoundOn: true,
     winSoundVolume: 0.8,
-    winSound: '',
+    winSound: 'sounds/中奖.mp3',
     ringColor: '#7fffff',
     transitions: {
-      textToSphere: { type: 'dissolve', duration: 2.2, stagger: 0.6, easing: 'smooth' },
+      textToSphere: { type: 'wind', duration: 3.4, stagger: 0.45, easing: 'smooth' },
       sphereToHelix: { type: 'split', duration: 1.8, stagger: 0.35, easing: 'smoother' },
       helixToGiant: { type: 'explode', duration: 2.4, stagger: 0.4, easing: 'smoother' },
       giantToSphere: { type: 'vortex', duration: 2.4, stagger: 0.45, easing: 'smoother' },
-      giantToText: { type: 'morph', duration: 2.4, stagger: 0.5, easing: 'smoother' },
+      giantToText: { type: 'galaxy', duration: 4.4, stagger: 0.45, easing: 'linear' },
       toReveal: { type: 'zoom', duration: 1.4, stagger: 0.3, easing: 'expo' },
       backToLoop: { type: 'dissolve', duration: 1.8, stagger: 0.5, easing: 'smooth' },
     },
-    aspect: 'fill',
-    customWidth: 3840,
-    customHeight: 960,
+    aspect: 'custom',
+    customWidth: 9216,
+    customHeight: 1728,
     renderScale: 1,
     quality: 'high',
     bloom: false,
     depthBlur: false,
     starfield: true,
-    backgroundImage: '',
+    stageLights: true,
+    backgroundImage: 'images/星空背景.jpg',
     backgroundDim: 0.2,
     showFps: false,
     askFullscreen: true,
@@ -132,7 +143,7 @@
     return base;
   };
   const DEFAULT_SETTINGS = applyConfig(clone(BUILTIN_DEFAULTS), window.SL_CONFIG);
-  const STORAGE_KEY = 'starlight-lottery:settings:v1';
+  const STORAGE_KEY = 'starlight-lottery-release:settings:v1';
   /** 合并存档，缺的字段用默认值 */
   const mergeSettings = (raw) => {
     const base = clone(DEFAULT_SETTINGS);
@@ -157,7 +168,7 @@
   /**
    * config.js 中有变化的项覆盖存档
    */
-  const CONFIG_STAMP_KEY = 'starlight-lottery:config-stamp:v1';
+  const CONFIG_STAMP_KEY = 'starlight-lottery-release:config-stamp:v1';
   const applyConfigChanges = (merged) => {
     let stamp = null;
     try {

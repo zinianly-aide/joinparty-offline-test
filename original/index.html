@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" style="background: #02060f">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>星耀抽奖</title>
+    <title>星耀抽奖大屏 · 正式版</title>
     <script>
       // 样式和脚本地址加时间戳，每次打开都加载最新文件，不走缓存
       window.SL_STAMP = Date.now();
@@ -12,6 +12,24 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- 开场加载动画：直接写在页面里，一打开就显示，不等后面的脚本下载完；由 js/ui/boot-loader.js 接管进度和淡出 -->
+    <div id="boot" class="boot">
+      <div class="orbit"></div>
+      <div class="bar"><div class="fill"></div></div>
+      <div class="hint">正在加载</div>
+    </div>
+    <script>
+      (function () {
+        var html = '';
+        for (var ring = 1; ring <= 3; ring++) {
+          var count = ring * 4 + 2;
+          html += '<span class="ring r' + ring + '">';
+          for (var i = 1; i <= count; i++) html += '<i style="--a: ' + (360 / count) * i + 'deg"></i>';
+          html += '</span>';
+        }
+        document.querySelector('#boot .orbit').innerHTML = html + '<b class="core"></b>';
+      })();
+    </script>
 
     <script>
       (function () {
@@ -22,11 +40,24 @@
           ['lib/pixi-filters.js', false],
           // 基础工具
           ['js/core.js', true],
-          // 默认配置、后端地址
+          // 默认配置、后端接口
           ['config.js', true],
-          ['api-config.js', true],
-          // 头像数据
-          ['assets/avatars.js', false],
+          ['js/api.js', true],
+        ];
+        // document.write 插入的脚本按顺序同步执行，和原来逐个写 <script> 一样
+        for (var n = 0; n < scripts.length; n++) {
+          var src = scripts[n][0] + (scripts[n][1] ? '?v=' + window.SL_STAMP : '');
+          document.write('<script src="' + src + '"><\/script>');
+        }
+      })();
+    </script>
+    <script>
+      (function () {
+        // 上面的脚本已执行完，这里能读到 js/api.js 的 demo
+        var scripts = [];
+        // 演示头像数据：js/api.js 里 demo: false 时不加载
+        if (SL.api.config.demo) scripts.push(['assets/avatars.js', false]);
+        scripts.push(
           // 配置与数据
           ['js/settings.js', true],
           ['js/background-image.js', true],
@@ -34,13 +65,16 @@
           ['js/people.js', true],
           ['js/avatars.js', true],
           ['js/sound.js', true],
-          // 后端接口
-          ['js/api.js', true],
+          // 对接后端
           ['js/backend.js', true],
           // 照片墙引擎
           ['js/dot-glyphs.js', true],
           ['js/transitions.js', true],
+          ['js/text-light.js', true],
           ['js/formations.js', true],
+          ['js/journey.js', true],
+          ['js/wide-journey.js', true],
+          ['js/stage-lights.js', true],
           ['js/background.js', true],
           ['js/atlas.js', true],
           ['js/stage-engine.js', true],
@@ -53,8 +87,9 @@
           ['js/ui/reveal-board.js', true],
           ['js/ui/boot-loader.js', true],
           ['js/ui/settings-panel.js', true],
+          ['js/ui/prize-picker.js', true],
           ['js/app.js', true],
-        ];
+        );
         // document.write 插入的脚本按顺序同步执行，和原来逐个写 <script> 一样
         for (var n = 0; n < scripts.length; n++) {
           var src = scripts[n][0] + (scripts[n][1] ? '?v=' + window.SL_STAMP : '');

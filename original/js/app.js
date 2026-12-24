@@ -17,16 +17,18 @@
     createRevealBoard,
     createBootLoader,
     createSettingsPanel,
+    createPrizePicker,
     backgroundImage,
     loadBackgroundImage,
     loadSounds,
-    startRoll,
-    stopRoll,
-    refreshRoll,
+    playMusic,
+    refreshMusic,
     backend,
   } = SL;
   /** 对接后端：名单、结果以后端为准，演示控制全部禁用 */
   const live = backend.active;
+  /** js/api.js 的 demo：false 时不生成演示名单，名单为空，需要导入 */
+  const demoData = SL.api.config.demo;
 
   const panelOpen = ref(false);
   const cursorHidden = ref(false);
@@ -34,7 +36,7 @@
   const importMessage = ref('');
   const windowSize = ref({ w: window.innerWidth, h: window.innerHeight });
   /** 用的是演示名单还是导入的名单 */
-  const usingDemo = ref(true);
+  const usingDemo = ref(demoData);
 
   let engine = null;
   let cursorTimer = 0;
@@ -47,7 +49,8 @@
   const roundKey = () => winners.value.map((p) => p.key).join(',');
 
   // ---------- 页面骨架 ----------
-  const stageHost = h('div.stage');
+  const stageBackground = h('div.stage-background');
+  const stageHost = h('div.stage', {}, [stageBackground]);
   const frame = h('div.frame', {}, [stageHost]);
   const viewport = h('div.viewport', { onmousemove: () => wakeCursor() }, [frame]);
   document.getElementById('app').append(viewport);
@@ -76,7 +79,7 @@
 
   // ---------- 名单 ----------
   const useDemoPeople = () => {
-    if (live) return;
+    if (live || !demoData) return;
     usingDemo.value = true;
     people.value = createDemoPeople(settings.demoPeople);
     resetWinners();
@@ -85,15 +88,19 @@
 
   const onCsv = (text) => {
     if (live) return;
-    const list = parsePeopleCsv(text);
+    const stats = {};
+    const list = parsePeopleCsv(text, stats);
     if (!list.length) {
-      importMessage.value = '没有读到有效名单：需要六位工号';
+      importMessage.value = '未替换名单。没有读到有效数字工号，请检查 CSV。';
       return;
     }
     usingDemo.value = false;
     people.value = list;
     resetWinners();
-    importMessage.value = `已导入 ${list.length} 人`;
+    importMessage.value =
+      `已导入 ${list.length} 人` +
+      (stats.invalid ? `，跳过 ${stats.invalid} 行无效工号` : '') +
+      (stats.duplicates ? `，跳过 ${stats.duplicates} 行重复工号` : '');
   };
 
   const onPhotos = (files) => {
@@ -139,7 +146,6 @@
       settings.bloom,
       settings.depthBlur,
       settings.starfield,
-      settings.backgroundDim,
       settings.ringColor,
       settings.renderScale,
       settings.quality,
@@ -148,20 +154,30 @@
   );
 
   // ---------- 音效 ----------
+  /** 各画面的背景音乐；翻牌揭晓时不放音乐，只有翻牌声 */
+  const MUSIC = { loop: 'before', rolling: 'roll', done: 'after' };
   watch(
     () => state.value,
-    (now, before) => {
-      if (now === 'rolling') startRoll();
-      else if (before === 'rolling') stopRoll();
+    (now) => {
+      engine?.stageLights?.setState(now);
+      playMusic(MUSIC[now] || '');
+      if (now === 'done' && live) backend.onShown();
     },
   );
   watch(
-    () => [settings.sound, settings.soundVolume, settings.rollSoundOn, settings.rollSoundVolume],
-    () => refreshRoll(),
+    () => [
+      settings.sound,
+      settings.soundVolume,
+      ...['before', 'roll', 'after'].flatMap((kind) => [
+        settings[`${kind}SoundOn`],
+        settings[`${kind}SoundVolume`],
+      ]),
+    ],
+    () => refreshMusic(),
   );
   // config 音频路径变了（导入配置）重新读取
   watch(
-    () => [settings.rollSound, settings.flipSound, settings.winSound],
+    () => ['before', 'roll', 'after', 'flip', 'win'].map((kind) => settings[`${kind}Sound`]),
     () => void loadSounds(),
   );
 
@@ -208,7 +224,8 @@
       settings.allowRepeat && !live
         ? people.value
         : people.value.filter((p) => !wonKeys.value.has(p.key)),
-    prizeName: settings.prizeName,
+    // 用这一轮自己的奖项名：后端开奖后可能已经自动换到下一个奖项
+    prizeName: (live && backend.info.value.lastRound?.prizeName) || settings.prizeName,
     subtitle: settings.prizeSubtitle,
     subtitleDone: settings.prizeSubtitleDone,
     digitSeconds: settings.digitSeconds,
@@ -250,6 +267,7 @@
     fps: fps.value,
     stateLabel: STATE_LABEL[state.value],
     peopleCount: people.value.length,
+    usingDemo: usingDemo.value,
     wonCount: wonKeys.value.size,
     importMessage: importMessage.value,
     live,
@@ -307,9 +325,9 @@
     }
     toast.className = `api-toast ${level}`;
     toast.textContent = text;
-    // 出错提示停留久一点；等待结果的提示一直显示到有结果
-    if (!text.startsWith('等待')) {
-      toastTimer = window.setTimeout(() => backend.say(''), level === 'error' ? 8000 : 4000);
+    // 出错提示停留久一点；keep 一直显示到有新的提示
+    if (!level.includes('keep')) {
+      toastTimer = window.setTimeout(() => backend.say(''), level.includes('error') ? 8000 : 4000);
     }
   };
   watch(backend.notice, renderNotice);
@@ -355,7 +373,11 @@
     fsPrompt = h('div.fs-prompt', {}, [
       h('div.dialog', {}, [
         h('div.title', { text: '是否全屏显示？' }),
-        h('div.desc', { html: '大屏演出建议全屏显示。<br />之后也可以随时按 F 键切换全屏。' }),
+        h('div.desc', {
+          html: usingDemo.value
+            ? '当前为演示名单。正式抽奖前请在参数面板导入名单。<br />按 F 切换全屏，按 Esc 可先进入窗口模式。'
+            : '按 F 键可随时切换全屏。',
+        }),
         h('div.actions', {}, [
           h('button.primary', { text: '全屏（Enter）', onclick: enterFullscreen }),
           h('button', { text: '暂不（Esc）', onclick: closeFullscreenPrompt }),
@@ -368,16 +390,44 @@
     frame.append(fsPrompt);
   };
 
+  // ---------- 切换奖项 / 区域 ----------
+  let picker = null;
+  const closePicker = () => {
+    picker?.destroy();
+    picker = null;
+  };
+  const openPicker = () => {
+    // 协议要求：滚动和揭晓中禁止切换
+    if (state.value !== 'loop') {
+      backend.say('请先回到照片墙，再切换奖项或区域', 'error');
+      return;
+    }
+    picker = createPrizePicker(closePicker);
+    frame.append(picker.el);
+    picker.focus();
+  };
+
   // ---------- 键盘 / 翻页笔 ----------
   const onKey = (event) => {
     const target = event.target;
     if (target && /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName)) return;
     if (event.repeat) return;
+    // 开场加载完之前不接受按键，避免误开奖
+    if (!booted) return;
     // 询问框打开时只处理确认 / 取消
     if (fsPrompt) {
       event.preventDefault();
       if (['Enter', 'NumpadEnter', 'Space'].includes(event.code)) enterFullscreen();
       else if (event.code === 'Escape') closeFullscreenPrompt();
+      return;
+    }
+    // 面板打开时按键只用来选择，不会开始抽奖
+    if (picker) {
+      picker.onKey(event);
+      return;
+    }
+    if (live && event.code === 'KeyP' && !event.ctrlKey) {
+      openPicker();
       return;
     }
     if (settings.buttonKeys.includes(event.code)) {
@@ -419,8 +469,8 @@
   };
 
   // ---------- 加载动画：头像加载完（最多 3 秒）且至少显示 1.2 秒 ----------
+  let booted = false;
   const boot = createBootLoader();
-  frame.append(boot.el);
   let bootProgress = 0;
   const watchBoot = (instance) => {
     const startedAt = performance.now();
@@ -433,6 +483,9 @@
         boot.setProgress(1);
         window.setTimeout(() => {
           boot.leave();
+          booted = true;
+          playMusic(MUSIC[state.value] || '');
+          if (live) backend.onReady();
           showFullscreenPrompt();
         }, 250);
         return;
@@ -452,33 +505,33 @@
       // 先读后端设置和奖池，再建照片墙
       await backend.init(() => state.value);
     } else {
-      people.value = createDemoPeople(settings.demoPeople);
+      people.value = demoData ? createDemoPeople(settings.demoPeople) : [];
     }
     render();
+    // 字形提前算好，文字第一次出现时不卡
+    if (SL.hasDotGlyphs(settings.shapeText)) SL.layoutDotText(settings.shapeText);
     void loadBackgroundImage();
     void loadSounds();
     const instance = new StageEngine();
     engine = instance;
-    await instance.init(stageHost);
-    watch(backgroundImage, (canvas) => instance.setBackgroundImage(canvas), { immediate: true });
-    // 画布比例和窗口不一致时，两侧空白也铺背景图，不出黑边
-    let barsUrl = '';
-    const paintBars = (canvas) => {
-      if (barsUrl) URL.revokeObjectURL(barsUrl);
-      barsUrl = '';
-      viewport.style.backgroundImage = '';
-      if (!canvas) return;
-      canvas.toBlob(
-        (blob) => {
-          if (!blob || backgroundImage.value !== canvas) return;
-          barsUrl = URL.createObjectURL(blob);
-          viewport.style.backgroundImage = `url(${barsUrl})`;
-        },
-        'image/jpeg',
-        0.85,
-      );
+    // 背景图跟着镜头轻微移动
+    instance.onCamera = (x, y, scale) => {
+      stageBackground.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${scale.toFixed(5)})`;
     };
-    watch(backgroundImage, paintBars, { immediate: true });
+    await instance.init(stageHost);
+    // 背景图铺在画布后面；画布比例和窗口不一致时，两侧空白也铺，不出黑边
+    const paintBackground = () => {
+      const url = backgroundImage.value;
+      const image = url ? `url(${JSON.stringify(url)})` : '';
+      const dim = Math.min(0.9, Math.max(0, Number(settings.backgroundDim) || 0));
+      stageBackground.style.backgroundImage =
+        image && `linear-gradient(rgba(0,0,0,${dim}), rgba(0,0,0,${dim})), ${image}`;
+      viewport.style.backgroundImage = image;
+      instance.setBackgroundImage(!!url);
+    };
+    watch(() => [backgroundImage.value, settings.backgroundDim], paintBackground, {
+      immediate: true,
+    });
     // 导入配置等改了 config 图片路径时重新读取
     watch(
       () => settings.backgroundImage,
